@@ -631,21 +631,24 @@ bool Scanner::NextScanWorker(int nextScanType,
     size_t total = currentResults.size();
     size_t batchSize = 4096;
     std::vector<uint8_t> readBuf(batchSize * vsz);
+    std::vector<uint8_t> readValid(batchSize);
 
     for (size_t base = 0; base < total; base += batchSize) {
         size_t count = std::min(batchSize, total - base);
 
-        // Read each address individually; zero-fill any slot whose read
-        // fails so downstream comparisons are deterministic instead of
-        // matching against stale bytes left over from a prior iteration.
+        // Read each address individually. Keep failed slots zero-filled for
+        // deterministic buffers, but mark them invalid so invented bytes can
+        // never participate in a comparison or survive this filter.
         for (size_t i = 0; i < count; i++) {
             uintptr_t addr = currentResults[base + i];
-            if (!m_pm->Read(addr, readBuf.data() + i * vsz, vsz)) {
+            readValid[i] = m_pm->Read(addr, readBuf.data() + i * vsz, vsz);
+            if (!readValid[i]) {
                 memset(readBuf.data() + i * vsz, 0, vsz);
             }
         }
 
         for (size_t i = 0; i < count; i++) {
+            if (!readValid[i]) continue;
             uintptr_t addr = currentResults[base + i];
             const uint8_t* cur = readBuf.data() + i * vsz;
             const uint8_t* prev = m_prevValues.data() + (base + i) * vsz;
