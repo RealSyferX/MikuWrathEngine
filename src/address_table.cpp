@@ -30,6 +30,12 @@ void AddressTable::Clear() {
     m_selected = -1;
 }
 
+void AddressTable::SetEditingEntry(int index) {
+    for (int i = 0; i < (int)m_entries.size(); ++i) {
+        m_entries[i].isEditing = (i == index);
+    }
+}
+
 void AddressTable::UpdateFrozen(const ProcessManager& pm, float dt) {
     // Clear previous failure before re-evaluating so a successful pass leaves
     // the buffer empty and the UI stops showing a stale error.

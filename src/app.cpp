@@ -124,6 +124,7 @@ void App::UpdateState() {
     m_dt = std::min((now - m_lastTick) / 1000.0f, 0.1f);
     m_lastTick = now;
 
+    SyncAddressTableEditingState();
     m_table.UpdateFrozen(m_process, m_dt);
 
     m_updateTimer += m_dt;
@@ -174,6 +175,48 @@ void App::UpdateState() {
         }
     } else {
         autoAttachTimer = 0.0f;
+    }
+}
+
+void App::SyncAddressTableEditingState() {
+    constexpr int kValueInputIdBase = 1003;
+    constexpr int kEntryWidgetStride = 6;
+
+    int editingIndex = -1;
+    int focusId = m_ui.focusId;
+    bool isValueInput = focusId >= kValueInputIdBase &&
+                        (focusId - kValueInputIdBase) % kEntryWidgetStride == 0;
+    if (isValueInput) {
+        int index = (focusId - kValueInputIdBase) / kEntryWidgetStride;
+        int rowH = std::max(20, UI::g_fontSize + 8);
+        int yStart = m_layout.tablePanel.top + 47;
+        int visibleRows = std::max<int>(0, (m_layout.tablePanel.bottom - yStart) / rowH);
+        int maxScroll = std::max(0, (int)m_table.Count() - visibleRows);
+        m_table.ClampScroll(maxScroll);
+
+        // A virtualized row cannot remain an active text input after it leaves
+        // the viewport. Clear focus rather than retaining a stale isEditing
+        // flag that would indefinitely suppress frozen writes.
+        bool tableVisible = !m_showProcessPicker && !m_showRegionList &&
+                            !m_showModuleList && !m_showAddDialog &&
+                            !m_showSettings && !m_showBreakpoints;
+        if (tableVisible && index >= m_table.GetScrollPos() &&
+            index < m_table.GetScrollPos() + visibleRows &&
+            index < (int)m_table.Count()) {
+            editingIndex = index;
+        } else {
+            m_ui.focusId = -1;
+        }
+    }
+    m_table.SetEditingEntry(editingIndex);
+}
+
+void App::ClearAddressTableValueFocus() {
+    constexpr int kValueInputIdBase = 1003;
+    constexpr int kEntryWidgetStride = 6;
+    if (m_ui.focusId >= kValueInputIdBase &&
+        (m_ui.focusId - kValueInputIdBase) % kEntryWidgetStride == 0) {
+        m_ui.focusId = -1;
     }
 }
 
@@ -712,7 +755,10 @@ void App::RenderAddressTable() {
     if (UI::Button(m_ui, 30, {4, ty, 70, ty+20}, "Add")) {
         m_showAddDialog = true;
     }
-    if (UI::Button(m_ui, 31, {78, ty, 144, ty+20}, "Clear All")) m_table.Clear();
+    if (UI::Button(m_ui, 31, {78, ty, 144, ty+20}, "Clear All")) {
+        ClearAddressTableValueFocus();
+        m_table.Clear();
+    }
     if (UI::Button(m_ui, 32, {152, ty, 200, ty+20}, "Save")) {
         m_pendingSaveTable = true;
     }
@@ -761,6 +807,9 @@ void App::RenderAddressTable() {
         m_table.SetScrollPos(m_table.GetScrollPos() - m_ui.mouseWheel / 120 * 3);
         m_table.ClampScroll(maxScroll);
     }
+    // The wheel may have moved the focused value row out of this virtualized
+    // viewport after UpdateState already ran for this frame.
+    SyncAddressTableEditingState();
 
     const char* typeNames[] = {"Byte","2 Bytes","4 Bytes","8 Bytes","Float","Double","String","AOB"};
 
@@ -818,6 +867,7 @@ void App::RenderAddressTable() {
 
         // Remove button
         if (UI::Button(m_ui, 1004 + idx * 6, {colX, y, colX + 20, y + rowH}, "X")) {
+            ClearAddressTableValueFocus();
             m_table.Remove(idx);
             break; // entries changed, re-render next frame
         }
@@ -1522,7 +1572,10 @@ void App::ProcessPendingActions() {
     if (m_pendingLoadTable) {
         m_pendingLoadTable = false;
         auto path = PickOpenFile();
-        if (!path.empty()) m_table.Load(path.c_str());
+        if (!path.empty()) {
+            ClearAddressTableValueFocus();
+            m_table.Load(path.c_str());
+        }
     }
 
     // Pending context menu (results)
@@ -1570,7 +1623,7 @@ void App::ProcessPendingActions() {
             case 1: m_pendingGoTo = true; m_pendingGoToAddr = entries[idx].address; m_pendingToggleMemViewer = true; break;
             case 2: { char b[32]; snprintf(b,sizeof(b),"0x%llX",(unsigned long long)entries[idx].address); CopyToClipboard(m_hwnd, b); } break;
             case 3: CopyToClipboard(m_hwnd, entries[idx].editValue); break;
-            case 4: m_table.Remove(idx); break;
+            case 4: ClearAddressTableValueFocus(); m_table.Remove(idx); break;
             case 5: { // Find accesses
                 uintptr_t addr = entries[idx].address;
                 size_t sz = ValueTypeSize(entries[idx].type);
@@ -1670,6 +1723,10 @@ void App::ProcessPendingActions() {
 void App::OnMouseDown(int x, int y, bool right, bool dbl) {
     m_ui.mouse = {x, y};
     if (!right) {
+        // TextInput will immediately restore focus when this click targets an
+        // input. Any other click is a genuine defocus, including controls and
+        // empty table space.
+        m_ui.focusId = -1;
         m_ui.mouseDown = true;
         m_ui.mousePressed = true;
         m_ui.mouseDoubleClicked = dbl;

@@ -752,6 +752,38 @@ static void test_address_table() {
     std::remove(kPath);
 }
 
+// ============================================================
+// AddressTable editing state
+//
+// The focused table value is tracked centrally rather than only while its row
+// is rendered. Clearing the focused index must clear every stale entry so a
+// frozen value can resume writing after its row leaves the viewport.
+// ============================================================
+static void test_address_table_editing_state() {
+    AddressTable table;
+    table.Add(0x1000, ValueType::Dword);
+    table.Add(0x2000, ValueType::Dword);
+    table.Add(0x3000, ValueType::Dword);
+
+    table.SetEditingEntry(1);
+    auto& entries = table.Entries();
+    CHECK(!entries[0].isEditing);
+    CHECK(entries[1].isEditing);
+    CHECK(!entries[2].isEditing);
+
+    // Equivalent to losing focus or scrolling the active virtualized row away.
+    table.SetEditingEntry(-1);
+    CHECK(!entries[0].isEditing);
+    CHECK(!entries[1].isEditing);
+    CHECK(!entries[2].isEditing);
+
+    // Invalid indices must not leave a previous row marked as editing.
+    table.SetEditingEntry(99);
+    CHECK(!entries[0].isEditing);
+    CHECK(!entries[1].isEditing);
+    CHECK(!entries[2].isEditing);
+}
+
 int main() {
     test_parse_aob();
     test_parse_value_to_bytes();
@@ -760,6 +792,7 @@ int main() {
     test_compute_scan_chunks();
     test_settings();
     test_address_table();
+    test_address_table_editing_state();
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

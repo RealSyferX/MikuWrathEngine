@@ -139,6 +139,8 @@ private:
 
     void ComputeLayout(int w, int h);
     void UpdateState();
+    void SyncAddressTableEditingState();
+    void ClearAddressTableValueFocus();
 
     void RenderTitleBar();
     void RenderMenuBar();

@@ -16,6 +16,10 @@ public:
     void UpdateFrozen(const ProcessManager& pm, float dt);
     void UpdateValues(const ProcessManager& pm, int scrollPos, int visibleCount);
 
+    // The UI owns focus, but freeze/value updates need a current editing flag
+    // even when a row is not rendered this frame.
+    void SetEditingEntry(int index);
+
     void Save(const char* path) const;
     void Load(const char* path);
 
