@@ -8,6 +8,7 @@
 #include <cstring>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <commdlg.h>
@@ -30,6 +31,7 @@ App::App() {
     m_scanModuleItems[0] = "All";
 
     m_scanner.SetProcess(&m_process);
+    m_pointerScanner.SetProcess(&m_process);
     m_debugger.SetProcessManager(&m_process);
     m_debugger.SetDisassembler(&m_disasm);
     m_memViewer = std::make_unique<MemoryViewer>();
@@ -53,6 +55,7 @@ App::~App() {
     // continuously, so it must be cancelled+joined before Detach/CloseTarget
     // invalidate that handle out from under it. Reset() cancels and joins.
     m_scanner.Reset();
+    m_pointerScanner.Reset();
     m_debugger.Detach();
     m_memViewer->ClearPatchHistory();
     m_process.CloseTarget();
@@ -160,6 +163,7 @@ void App::UpdateState() {
                     // Cancel+join any in-flight scan and detach the debugger
                     // before OpenTarget closes/replaces the old target handle.
                     m_scanner.Reset();
+                    m_pointerScanner.Reset();
                     m_scanner.SetScanRange(0, 0);
                     m_debugger.Detach();
                     m_memViewer->ClearPatchHistory();
@@ -205,7 +209,7 @@ void App::SyncAddressTableEditingState() {
         // flag that would indefinitely suppress frozen writes.
         bool tableVisible = !m_showProcessPicker && !m_showRegionList &&
                             !m_showModuleList && !m_showAddDialog &&
-                            !m_showSettings && !m_showBreakpoints;
+                            !m_showPointerScan && !m_showSettings && !m_showBreakpoints;
         if (tableVisible && index >= m_table.GetScrollPos() &&
             index < m_table.GetScrollPos() + visibleRows &&
             index < (int)m_table.Count()) {
@@ -261,6 +265,10 @@ void App::OnPaint(Gdiplus::Graphics* g) {
     // Manual add-address modal overlay
     if (m_showAddDialog) {
         RenderAddDialog();
+    }
+
+    if (m_showPointerScan) {
+        RenderPointerScanDialog();
     }
 
     // Settings modal overlay
@@ -440,6 +448,7 @@ void App::RenderProcessBar() {
             // the target so the worker can never read a handle that CloseTarget
             // has already invalidated.
             m_scanner.Reset();
+            m_pointerScanner.Reset();
             m_scanner.SetScanRange(0, 0);
             m_debugger.Detach();
             m_memViewer->ClearPatchHistory();
@@ -786,14 +795,20 @@ void App::RenderAddressTable() {
         m_addDialogError[0] = '\0';
         m_showAddDialog = true;
     }
-    if (UI::Button(m_ui, 31, {184, ty, 250, ty+20}, "Clear All")) {
+    if (UI::Button(m_ui, 35, {184, ty, 282, ty+20}, "Pointer Scan")) {
+        m_pointerScanError[0] = '\0';
+        m_pointerSelectedResult = -1;
+        m_pointerResultsScroll = 0;
+        m_showPointerScan = true;
+    }
+    if (UI::Button(m_ui, 31, {290, ty, 356, ty+20}, "Clear All")) {
         ClearAddressTableValueFocus();
         m_table.Clear();
     }
-    if (UI::Button(m_ui, 32, {258, ty, 306, ty+20}, "Save")) {
+    if (UI::Button(m_ui, 32, {364, ty, 412, ty+20}, "Save")) {
         m_pendingSaveTable = true;
     }
-    if (UI::Button(m_ui, 33, {314, ty, 362, ty+20}, "Load")) {
+    if (UI::Button(m_ui, 33, {420, ty, 468, ty+20}, "Load")) {
         m_pendingLoadTable = true;
     }
 
@@ -1000,6 +1015,125 @@ void App::RenderAddDialog() {
         m_showAddDialog = false;
         m_addDialogError[0] = '\0';
         m_ui.focusId = -1;
+    }
+}
+
+// ============================================================
+// Pointer scanner dialog
+// ============================================================
+void App::RenderPointerScanDialog() {
+    const int w = m_ui.width, h = m_ui.height;
+    UI::FillRect(m_ui.g, {0, 0, w, h}, Gdiplus::Color(128, 0, 0, 0));
+    const int dlgW = std::min(760, std::max(420, w - 20));
+    const int dlgH = std::min(520, std::max(330, h - 20));
+    RECT dlg = {w / 2 - dlgW / 2, h / 2 - dlgH / 2, w / 2 + dlgW / 2, h / 2 + dlgH / 2};
+    UI::FillRect(m_ui.g, dlg, Theme::BG_PANEL());
+    UI::DrawNeonBorder(m_ui.g, dlg.left, dlg.top, dlgW - 1, dlgH - 1, Theme::NEON());
+    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 8, "Pointer Scan (bounded MVP)", Theme::CLR_TEXT());
+
+    const int x = dlg.left + 10;
+    int y = dlg.top + 34;
+    UI::DrawText(m_ui.g, x, y + 3, "Target:", Theme::CLR_TEXT());
+    UI::TextInput(m_ui, 6100, {x + 58, y, dlg.right - 10, y + 22}, m_pointerTargetBuf, sizeof(m_pointerTargetBuf));
+    y += 28;
+    UI::DrawText(m_ui.g, x, y + 3, "Depth:", Theme::CLR_TEXT());
+    const char* depths[] = {"1", "2", "3"};
+    int depthIndex = m_pointerDepth - 1;
+    UI::ComboBox(m_ui, 6101, {x + 58, y, x + 110, y + 22}, depths, 3, &depthIndex);
+    m_pointerDepth = depthIndex + 1;
+    UI::DrawText(m_ui.g, x + 124, y + 3, "Max offset (hex):", Theme::CLR_TEXT());
+    UI::TextInput(m_ui, 6102, {x + 235, y, x + 325, y + 22}, m_pointerOffsetBuf, sizeof(m_pointerOffsetBuf));
+    UI::DrawText(m_ui.g, x + 338, y + 3, "Result limit:", Theme::CLR_TEXT());
+    UI::TextInput(m_ui, 6103, {x + 415, y, x + 500, y + 22}, m_pointerLimitBuf, sizeof(m_pointerLimitBuf));
+    UI::Checkbox(m_ui, 6104, {x + 510, y, dlg.right - 10, y + 22}, "Module roots only", &m_pointerModuleRootsOnly);
+    y += 28;
+
+    const bool scanning = m_pointerScanner.IsScanning();
+    if (scanning) {
+        char progress[128];
+        std::snprintf(progress, sizeof(progress), "%s", m_pointerScanner.Status().c_str());
+        UI::DrawText(m_ui.g, x, y + 3, progress, Theme::CLR_YELLOW());
+        UI::ProgressBar(m_ui, {x + 255, y, dlg.right - 95, y + 22}, m_pointerScanner.Progress());
+        if (UI::Button(m_ui, 6105, {dlg.right - 85, y, dlg.right - 10, y + 22}, "Cancel")) {
+            m_pointerScanner.RequestCancel();
+        }
+    } else {
+        if (UI::Button(m_ui, 6105, {x, y, x + 90, y + 22}, "Start Scan")) {
+            uintptr_t target = m_process.ParseAddressString(m_pointerTargetBuf);
+            char* end = nullptr;
+            const unsigned long long maxOffset = std::strtoull(m_pointerOffsetBuf, &end, 16);
+            const bool validOffset = end && *end == '\0' && maxOffset <= PointerScanConfig::kHardMaxOffset;
+            end = nullptr;
+            const unsigned long long limit = std::strtoull(m_pointerLimitBuf, &end, 10);
+            const bool validLimit = end && *end == '\0' && limit > 0 && limit <= PointerScanConfig::kHardResultCap;
+            if (!m_process.IsOpen()) {
+                std::strncpy(m_pointerScanError, "Open a target process first.", sizeof(m_pointerScanError) - 1);
+            } else if (target == 0) {
+                std::strncpy(m_pointerScanError, "Enter a nonzero address (hex or module+offset).", sizeof(m_pointerScanError) - 1);
+            } else if (!validOffset || !validLimit) {
+                std::strncpy(m_pointerScanError, "Offset <= 1000000 hex; result limit 1..10000.", sizeof(m_pointerScanError) - 1);
+            } else {
+                PointerScanConfig config;
+                config.targetAddress = target;
+                config.maxDepth = static_cast<size_t>(m_pointerDepth);
+                config.maxOffset = static_cast<uintptr_t>(maxOffset);
+                config.resultLimit = static_cast<size_t>(limit);
+                config.moduleRootsOnly = m_pointerModuleRootsOnly;
+                if (!m_pointerScanner.Start(config)) {
+                    std::strncpy(m_pointerScanError, "Could not start pointer scan.", sizeof(m_pointerScanError) - 1);
+                } else {
+                    m_pointerScanError[0] = '\0';
+                    m_pointerSelectedResult = -1;
+                    m_pointerResultsScroll = 0;
+                }
+            }
+        }
+        UI::DrawText(m_ui.g, x + 104, y + 3, m_pointerScanner.Status().c_str(), Theme::CLR_DIM());
+    }
+    y += 28;
+    if (m_pointerScanError[0]) UI::DrawText(m_ui.g, x, y, m_pointerScanError, Theme::CLR_RED());
+    else UI::DrawText(m_ui.g, x, y, "Reads only committed readable memory; hard caps: depth 4, 16 MiB offset, 10,000 results.", Theme::CLR_DIM());
+    y += 20;
+
+    const auto results = m_pointerScanner.ResultsCopy();
+    const int listBottom = dlg.bottom - 42;
+    const int rowH = std::max(17, UI::g_fontSize + 7);
+    UI::FillRect(m_ui.g, {x, y, dlg.right - 10, y + 18}, Theme::BG_CONTROL());
+    UI::DrawText(m_ui.g, x + 4, y + 2, "Candidate pointer chain", Theme::CLR_DIM());
+    y += 20;
+    const int visible = std::max(0, (listBottom - y) / rowH);
+    m_pointerResultsScroll = std::clamp(m_pointerResultsScroll, 0, std::max(0, static_cast<int>(results.size()) - visible));
+    if (m_ui.PtInRect({x, y, dlg.right - 10, listBottom}) && m_ui.mouseWheel) {
+        m_pointerResultsScroll = std::clamp(m_pointerResultsScroll - m_ui.mouseWheel / 120 * 3, 0,
+            std::max(0, static_cast<int>(results.size()) - visible));
+    }
+    for (int i = 0; i < visible; ++i) {
+        const int index = m_pointerResultsScroll + i;
+        if (index >= static_cast<int>(results.size())) break;
+        const auto& result = results[index];
+        std::string text = result.baseExpression;
+        for (int64_t offset : result.offsets) {
+            char part[40]; std::snprintf(part, sizeof(part), " -> [%+llX]", static_cast<long long>(offset));
+            text += part;
+        }
+        RECT row = {x, y + i * rowH, dlg.right - 10, y + (i + 1) * rowH};
+        UI::FillRect(m_ui.g, row, index == m_pointerSelectedResult ? Theme::BG_SELECTED() : (i % 2 ? Theme::BG_MAIN() : Theme::BG_PANEL()));
+        UI::DrawText(m_ui.g, row.left + 4, row.top + 1, text.c_str(), Theme::CLR_BLUE());
+        if (m_ui.PtInRect(row) && m_ui.mousePressed) m_pointerSelectedResult = index;
+    }
+    if (visible > 0 && results.size() > static_cast<size_t>(visible)) {
+        UI::Scrollbar(m_ui, 9100, {dlg.right - 22, y, dlg.right - 10, listBottom},
+                      std::max(20, (listBottom - y) * visible / static_cast<int>(results.size())),
+                      static_cast<int>(results.size()), visible, &m_pointerResultsScroll);
+    }
+    if (!scanning && m_pointerSelectedResult >= 0 && m_pointerSelectedResult < static_cast<int>(results.size())) {
+        if (UI::Button(m_ui, 6106, {dlg.left + 10, dlg.bottom - 30, dlg.left + 150, dlg.bottom - 8}, "Add Selected Chain")) {
+            const auto& result = results[m_pointerSelectedResult];
+            m_table.AddPointerChain(result.baseExpression.c_str(), result.offsets.data(), result.offsets.size(), CurrentType(), "Pointer scan result");
+        }
+    }
+    if (UI::Button(m_ui, 6107, {dlg.right - 85, dlg.bottom - 30, dlg.right - 10, dlg.bottom - 8}, "Close")) {
+        if (!scanning) { m_showPointerScan = false; m_ui.focusId = -1; }
     }
 }
 
@@ -1287,6 +1421,7 @@ void App::RenderProcessPicker() {
             // target BEFORE OpenTarget closes/replaces its handle. This prevents
             // scanner races and leaves no debugger attached to the old PID.
             m_scanner.Reset();
+            m_pointerScanner.Reset();
             m_scanner.SetScanRange(0, 0);
             m_debugger.Detach();
             m_memViewer->ClearPatchHistory();

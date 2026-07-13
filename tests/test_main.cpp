@@ -20,6 +20,7 @@
 #include "address_table.h"
 #include "patch_history.h"
 #include "pointer_chain_utils.h"
+#include "pointer_scanner.h"
 
 #include <cstdio>
 #include <cstdint>
@@ -860,6 +861,33 @@ static void test_pointer_chains() {
 }
 
 // ============================================================
+// Pointer scanner bounds/format helpers (no live process required)
+// ============================================================
+static void test_pointer_scanner_helpers() {
+    // Inclusive range boundaries and saturating arithmetic near address limits.
+    CHECK(PointerScanValueInRange(0x0FF0, 0x1000, 0x10));
+    CHECK(PointerScanValueInRange(0x1010, 0x1000, 0x10));
+    CHECK(!PointerScanValueInRange(0x0FEF, 0x1000, 0x10));
+    CHECK(PointerScanValueInRange(std::numeric_limits<uintptr_t>::max(),
+                                  std::numeric_limits<uintptr_t>::max(), 0x100));
+
+    int64_t offset = 0;
+    CHECK(PointerScanMakeOffset(0x0FF0, 0x1000, offset) && offset == 0x10);
+    CHECK(PointerScanMakeOffset(0x1010, 0x1000, offset) && offset == -0x10);
+    CHECK(PointerScanMakeOffset(0x1000, 0x1000, offset) && offset == 0);
+
+    CHECK(PointerScanCanExpand(1, 3, 9, 10));
+    CHECK(!PointerScanCanExpand(3, 3, 0, 10));
+    CHECK(!PointerScanCanExpand(1, 3, 10, 10));
+    CHECK(PointerScanHasCycle({0x1000, 0x2000}, 0x2000));
+    CHECK(!PointerScanHasCycle({0x1000, 0x2000}, 0x3000));
+
+    std::vector<PointerScanModule> modules = {{0x140000000ull, 0x2000, "game.exe"}};
+    CHECK(PointerScanFormatBase(0x140000123ull, modules) == "game.exe+123");
+    CHECK(PointerScanFormatBase(0x5000, modules) == "5000");
+}
+
+// ============================================================
 // PatchHistory (pure undo/redo state transitions)
 // ============================================================
 static PatchRecord make_patch(uintptr_t address, uint8_t before, uint8_t after, const char* label = "patch") {
@@ -911,6 +939,7 @@ int main() {
     test_address_table();
     test_address_table_editing_state();
     test_pointer_chains();
+    test_pointer_scanner_helpers();
     test_patch_history();
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

@@ -2,6 +2,7 @@
 #include "types.h"
 #include "process_manager.h"
 #include "scanner.h"
+#include "pointer_scanner.h"
 #include "disassembler.h"
 #include "address_table.h"
 #include "ui.h"
@@ -49,6 +50,7 @@ private:
 
     ProcessManager m_process;
     Scanner m_scanner;
+    PointerScanner m_pointerScanner;
     Disassembler m_disasm;
     AddressTable m_table;
     std::unique_ptr<MemoryViewer> m_memViewer;
@@ -122,6 +124,17 @@ private:
     int m_addTypeIdx = 2; // 4 Bytes
     char m_addDescBuf[128] = {};
 
+    // Bounded pointer scanner dialog state.
+    bool m_showPointerScan = false;
+    char m_pointerTargetBuf[128] = {};
+    char m_pointerOffsetBuf[32] = "1000";
+    char m_pointerLimitBuf[32] = "1000";
+    int m_pointerDepth = 3;
+    bool m_pointerModuleRootsOnly = false;
+    int m_pointerSelectedResult = -1;
+    int m_pointerResultsScroll = 0;
+    char m_pointerScanError[160] = {};
+
     // Settings dialog
     Settings m_settings;
     bool m_showSettings = false;
@@ -160,6 +173,7 @@ private:
     void RenderModuleList();
     void RenderProcessPicker();
     void RenderAddDialog();
+    void RenderPointerScanDialog();
     void RenderSettings();
     void RenderBreakpoints();
 

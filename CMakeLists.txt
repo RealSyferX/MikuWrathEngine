@@ -29,6 +29,7 @@ add_executable(MikuWrathEngine WIN32
     src/ui.cpp
     src/process_manager.cpp
     src/scanner.cpp
+    src/pointer_scanner.cpp
     src/disassembler.cpp
     src/memory_viewer.cpp
     src/address_table.cpp
@@ -63,6 +64,7 @@ if(BUILD_TESTS)
         src/scanner.cpp          # provides Scanner::ParseAOB
         src/process_manager.cpp  # provides ProcessManager symbols pulled in by scanner
         src/address_table.cpp    # provides AddressTable::Save/Load (MWT2 persistence)
+        src/pointer_scanner.cpp  # bounded pointer-scan pure helpers
     )
     target_include_directories(mwe_tests PRIVATE
         src
