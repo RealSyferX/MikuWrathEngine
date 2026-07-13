@@ -195,7 +195,7 @@ bool Debugger::Attach() {
 }
 
 void Debugger::Detach() {
-    if (!m_attached.load()) return;
+    const bool wasAttached = m_attached.load();
 
     // Clear halted state early so observers see the target is no longer
     // stopped at a breakpoint.
@@ -209,23 +209,27 @@ void Debugger::Detach() {
     // would hang forever. m_resumeEvent is manual-reset, so signalling when no
     // one waits is harmless — the debug thread observes m_running==false on its
     // next loop iteration and exits cleanly.
-    if (m_resumeEvent) SetEvent(m_resumeEvent);
-    if (m_thread.joinable()) m_thread.join();
+    if (wasAttached) {
+        if (m_resumeEvent) SetEvent(m_resumeEvent);
+        if (m_thread.joinable()) m_thread.join();
+    }
 
     // Clear all hardware breakpoints
-    EnumerateThreads();
-    for (DWORD tid : m_threadIds) {
-        HANDLE hThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, tid);
-        if (hThread) {
-            CONTEXT ctx = {};
-            ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-            if (GetThreadContext(hThread, &ctx)) {
-                for (int i = 0; i < 4; i++) {
-                    ClearHwBreakpointInContext(ctx, i);
+    if (wasAttached) {
+        EnumerateThreads();
+        for (DWORD tid : m_threadIds) {
+            HANDLE hThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, tid);
+            if (hThread) {
+                CONTEXT ctx = {};
+                ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+                if (GetThreadContext(hThread, &ctx)) {
+                    for (int i = 0; i < 4; i++) {
+                        ClearHwBreakpointInContext(ctx, i);
+                    }
+                    SetThreadContext(hThread, &ctx);
                 }
-                SetThreadContext(hThread, &ctx);
+                CloseHandle(hThread);
             }
-            CloseHandle(hThread);
         }
     }
 
@@ -233,18 +237,28 @@ void Debugger::Detach() {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto& [id, bp] : m_breakpoints) {
-            if (!bp.hardware && bp.bpActive) {
+            if (wasAttached && !bp.hardware && bp.bpActive) {
                 m_pm->Write(bp.address, &bp.originalByte, 1);
             }
+            // originalByte and bpActive describe a patch in the detached
+            // process. Never let a subsequent Detach restore them elsewhere.
+            bp.bpActive = false;
+            if (!bp.hardware) bp.originalByte = 0;
         }
+        m_singleStepping.clear();
+        m_haltedThreadId = 0;
     }
 
     // Detach debugger
-    if (m_type == DebuggerType::Windows || m_type == DebuggerType::VEH) {
+    if (wasAttached && (m_type == DebuggerType::Windows || m_type == DebuggerType::VEH)) {
         DebugActiveProcessStop(m_pid);
     }
 
     m_attached.store(false);
+    m_hwBpDirty.store(false);
+    m_stepRequested.store(false);
+    m_tempBpId.store(-1);
+    m_pid = 0;
 
     if (m_readyEvent) {
         CloseHandle(m_readyEvent);
@@ -360,10 +374,17 @@ bool Debugger::ClearAllBreakpoints() {
                 m_hwSlotUsed[bp.hwSlot] = 0;
             } else if (bp.bpActive) {
                 m_pm->Write(bp.address, &bp.originalByte, 1);
+                bp.bpActive = false;
+                bp.originalByte = 0;
             }
         }
         m_breakpoints.clear();
         memset(m_hwSlotUsed, 0, sizeof(m_hwSlotUsed));
+        m_singleStepping.clear();
+        m_tempBpId.store(-1);
+        m_finding.store(false);
+        m_findBpId = -1;
+        m_accessHits.clear();
         if (m_attached.load()) {
             m_hwBpDirty.store(true);
         } else {

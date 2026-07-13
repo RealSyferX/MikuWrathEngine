@@ -15,6 +15,10 @@ public:
     void Remove(size_t index);
     void Clear();
 
+    // Preserve rows and their displayed values while discarding state that is
+    // valid only for the currently attached target process.
+    void ClearTargetState();
+
     void UpdateFrozen(const ProcessManager& pm, float dt);
     void UpdateValues(const ProcessManager& pm, int scrollPos, int visibleCount);
 

@@ -51,13 +51,7 @@ App::App() {
 }
 
 App::~App() {
-    // Stop the scanner first: its worker thread reads the process handle
-    // continuously, so it must be cancelled+joined before Detach/CloseTarget
-    // invalidate that handle out from under it. Reset() cancels and joins.
-    m_scanner.Reset();
-    m_pointerScanner.Reset();
-    m_debugger.Detach();
-    m_memViewer->ClearPatchHistory();
+    PrepareForTargetTransition();
     m_process.CloseTarget();
 }
 
@@ -160,14 +154,7 @@ void App::UpdateState() {
             auto procs = m_process.EnumerateProcesses();
             for (auto& p : procs) {
                 if (_stricmp(p.name.c_str(), m_settings.autoAttach) == 0) {
-                    // Cancel+join any in-flight scan and detach the debugger
-                    // before OpenTarget closes/replaces the old target handle.
-                    m_scanner.Reset();
-                    m_pointerScanner.Reset();
-                    m_scanner.SetScanRange(0, 0);
-                    m_debugger.Detach();
-                    m_memViewer->ClearPatchHistory();
-                    m_attachFailed = false;
+                    PrepareForTargetTransition();
                     if (m_process.OpenTarget(p.pid)) {
                         m_disasm.Init(m_process.Is64Bit());
                         m_scanModuleIdx = 0;
@@ -186,6 +173,20 @@ void App::UpdateState() {
     } else {
         autoAttachTimer = 0.0f;
     }
+}
+
+void App::PrepareForTargetTransition() {
+    // Stop all workers before invalidating the old handle. Clear retained
+    // process-specific state before any replacement target can be opened.
+    m_scanner.Reset();
+    m_pointerScanner.Reset();
+    m_scanner.SetScanRange(0, 0);
+    ClearAddressTableValueFocus();
+    m_table.ClearTargetState();
+    m_debugger.ClearAllBreakpoints();
+    m_debugger.Detach();
+    m_memViewer->ClearPatchHistory();
+    m_attachFailed = false;
 }
 
 void App::SyncAddressTableEditingState() {
@@ -444,14 +445,7 @@ void App::RenderProcessBar() {
     bx += btnW + 4;
     if (m_process.IsOpen()) {
         if (UI::Button(m_ui, 13, {bx, y, bx+btnW, y+btnH}, "Close Proc")) {
-            // Tear down the scanner (cancels+joins its worker) BEFORE closing
-            // the target so the worker can never read a handle that CloseTarget
-            // has already invalidated.
-            m_scanner.Reset();
-            m_pointerScanner.Reset();
-            m_scanner.SetScanRange(0, 0);
-            m_debugger.Detach();
-            m_memViewer->ClearPatchHistory();
+            PrepareForTargetTransition();
             m_process.CloseTarget();
             m_scanModuleIdx = 0;
             m_results.clear();
@@ -1417,15 +1411,7 @@ void App::RenderProcessPicker() {
             m_selectedProcess = idx;
         }
         if (m_ui.PtInRect(rowRc) && m_ui.mouseDoubleClicked) {
-            // Cancel+join any scan and detach the debugger against the previous
-            // target BEFORE OpenTarget closes/replaces its handle. This prevents
-            // scanner races and leaves no debugger attached to the old PID.
-            m_scanner.Reset();
-            m_pointerScanner.Reset();
-            m_scanner.SetScanRange(0, 0);
-            m_debugger.Detach();
-            m_memViewer->ClearPatchHistory();
-            m_attachFailed = false;
+            PrepareForTargetTransition();
             if (m_process.OpenTarget(filtered[idx]->pid)) {
                 m_disasm.Init(m_process.Is64Bit());
                 m_scanModuleIdx = 0;

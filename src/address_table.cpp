@@ -59,6 +59,16 @@ void AddressTable::Clear() {
     m_selected = -1;
 }
 
+void AddressTable::ClearTargetState() {
+    for (auto& entry : m_entries) {
+        entry.frozen = false;
+        entry.frozenValue[0] = '\0';
+        entry.isEditing = false;
+    }
+    m_freezeTimer = 0.0f;
+    m_lastFreezeError[0] = '\0';
+}
+
 void AddressTable::SetEditingEntry(int index) {
     for (int i = 0; i < (int)m_entries.size(); ++i) {
         m_entries[i].isEditing = (i == index);

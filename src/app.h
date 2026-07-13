@@ -160,6 +160,7 @@ private:
 
     void ComputeLayout(int w, int h);
     void UpdateState();
+    void PrepareForTargetTransition();
     void SyncAddressTableEditingState();
     void ClearAddressTableValueFocus();
 

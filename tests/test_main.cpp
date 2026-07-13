@@ -821,6 +821,33 @@ static void test_address_table_editing_state() {
 }
 
 // ============================================================
+// AddressTable target transition state
+// ============================================================
+static void test_address_table_target_state() {
+    AddressTable table;
+    table.Add(0x1000, ValueType::Dword, "frozen");
+    table.Add(0x2000, ValueType::Dword, "plain");
+    auto& entries = table.Entries();
+    std::strcpy(entries[0].editValue, "123");
+    std::strcpy(entries[0].frozenValue, "123");
+    entries[0].frozen = true;
+    entries[0].isEditing = true;
+    std::strcpy(entries[1].editValue, "456");
+    std::strcpy(entries[1].frozenValue, "stale canonical value");
+
+    table.ClearTargetState();
+
+    CHECK(table.Count() == 2); // retained rows survive the transition
+    CHECK(!entries[0].frozen);
+    CHECK(entries[0].frozenValue[0] == '\0');
+    CHECK(!entries[0].isEditing);
+    CHECK(std::strcmp(entries[0].editValue, "123") == 0);
+    CHECK(!entries[1].frozen);
+    CHECK(entries[1].frozenValue[0] == '\0');
+    CHECK(std::strcmp(entries[1].editValue, "456") == 0);
+}
+
+// ============================================================
 // Pointer-chain parsing, arithmetic, and MWT3 persistence
 // ============================================================
 static void test_pointer_chains() {
@@ -938,6 +965,7 @@ int main() {
     test_settings();
     test_address_table();
     test_address_table_editing_state();
+    test_address_table_target_state();
     test_pointer_chains();
     test_pointer_scanner_helpers();
     test_patch_history();
