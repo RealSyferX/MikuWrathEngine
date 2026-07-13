@@ -453,11 +453,17 @@ bool Scanner::NextScanWorker(int nextScanType,
         uint64_t targetU = 0, target2U = 0;
 
         if (needTarget && IsNumericType(m_valueType)) {
-            ParseAndWrite(valueStr, targetBuf, vsz, hex);
+            if (!ParseAndWrite(valueStr, targetBuf, vsz, hex)) {
+                m_scanning = false;
+                return false;
+            }
             targetVal = ToDouble(targetBuf);
             targetU = ToUInt64(targetBuf);
             if (nextScanType == 3) {
-                ParseAndWrite(valueStr2, target2Buf, vsz, hex);
+                if (!ParseAndWrite(valueStr2, target2Buf, vsz, hex)) {
+                    m_scanning = false;
+                    return false;
+                }
                 target2Val = ToDouble(target2Buf);
                 target2U = ToUInt64(target2Buf);
             }
@@ -606,11 +612,17 @@ bool Scanner::NextScanWorker(int nextScanType,
     uint64_t targetU = 0, target2U = 0;
 
     if (needTarget && IsNumericType(m_valueType)) {
-        ParseAndWrite(valueStr, targetBuf, vsz, hex);
+        if (!ParseAndWrite(valueStr, targetBuf, vsz, hex)) {
+            m_scanning = false;
+            return false;
+        }
         targetVal = ToDouble(targetBuf);
         targetU = ToUInt64(targetBuf);
         if (nextScanType == 3) {
-            ParseAndWrite(valueStr2, target2Buf, vsz, hex);
+            if (!ParseAndWrite(valueStr2, target2Buf, vsz, hex)) {
+                m_scanning = false;
+                return false;
+            }
             target2Val = ToDouble(target2Buf);
             target2U = ToUInt64(target2Buf);
         }
