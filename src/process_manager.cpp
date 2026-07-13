@@ -1,5 +1,6 @@
 #include "process_manager.h"
 #include "parse_utils.h"
+#include "pointer_chain_utils.h"
 #include <tlhelp32.h>
 #include <psapi.h>
 #include <algorithm>
@@ -271,4 +272,37 @@ uintptr_t ProcessManager::ParseAddressString(const std::string& str) const {
     }
     // Plain hex address (accept optional 0x prefix)
     return ParsePlainHexAddress(str);
+}
+
+bool ProcessManager::ResolvePointerChain(const char* baseExpression, const int64_t* offsets,
+                                         size_t depth, uintptr_t& resolvedAddress) const {
+    resolvedAddress = 0;
+    if (!m_hProcess || !baseExpression || !baseExpression[0] || !offsets || depth == 0 ||
+        depth > AddressEntry::kMaxPointerDepth) return false;
+    uintptr_t current = 0;
+    std::string moduleName;
+    uintptr_t moduleOffset = 0;
+    if (SplitModuleOffset(baseExpression, moduleName, moduleOffset)) {
+        if (moduleName.empty()) return false;
+        const uintptr_t moduleBase = GetModuleBase(moduleName.c_str());
+        if (moduleBase == 0 || moduleOffset > UINTPTR_MAX - moduleBase) return false;
+        current = moduleBase + moduleOffset;
+    } else {
+        current = ParsePlainHexAddress(baseExpression);
+    }
+    const size_t pointerSize = m_is64Bit ? sizeof(uint64_t) : sizeof(uint32_t);
+    for (size_t i = 0; i < depth; ++i) {
+        uint64_t pointerValue = 0;
+        if (pointerSize == sizeof(uint64_t)) {
+            if (!Read(current, &pointerValue, sizeof(pointerValue))) return false;
+        } else {
+            uint32_t pointer32 = 0;
+            if (!Read(current, &pointer32, sizeof(pointer32))) return false;
+            pointerValue = pointer32;
+        }
+        if (pointerValue > std::numeric_limits<uintptr_t>::max() ||
+            !AddSignedAddress(static_cast<uintptr_t>(pointerValue), offsets[i], current)) return false;
+    }
+    resolvedAddress = current;
+    return true;
 }

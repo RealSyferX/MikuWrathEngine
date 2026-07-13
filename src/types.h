@@ -59,7 +59,14 @@ struct MemoryRegion {
 };
 
 struct AddressEntry {
+    static constexpr size_t kMaxPointerDepth = 16;
     uintptr_t address = 0;
+    // Direct entries use address. Pointer-chain entries retain their textual
+    // base so module-relative addresses survive ASLR and are resolved on use.
+    bool isPointerChain = false;
+    char pointerBase[128] = {};
+    int64_t pointerOffsets[kMaxPointerDepth] = {};
+    uint8_t pointerDepth = 0;
     ValueType type = ValueType::Dword;
     char description[128] = {};
     bool frozen = false;

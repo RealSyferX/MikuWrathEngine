@@ -10,6 +10,8 @@ public:
     std::vector<AddressEntry>& Entries() { return m_entries; }
 
     void Add(uintptr_t addr, ValueType type, const char* desc = "");
+    bool AddPointerChain(const char* baseExpression, const int64_t* offsets, size_t depth,
+                         ValueType type, const char* desc = "");
     void Remove(size_t index);
     void Clear();
 
@@ -37,6 +39,8 @@ public:
     // Empty when the most recent freeze pass applied successfully.
     const char* LastFreezeError() const { return m_lastFreezeError; }
     bool HasFreezeError() const { return m_lastFreezeError[0] != '\0'; }
+    bool ResolveEffectiveAddress(const ProcessManager& pm, const AddressEntry& entry,
+                                 uintptr_t& address) const;
 
 private:
     std::vector<AddressEntry> m_entries;

@@ -41,6 +41,10 @@ public:
     // Module-relative address formatting/parsing
     std::string FormatAddress(uintptr_t addr) const;
     uintptr_t ParseAddressString(const std::string& str) const;
+    // Resolves base -> dereference -> signed offset for every chain element.
+    // No partial result is returned on a failed read or arithmetic overflow.
+    bool ResolvePointerChain(const char* baseExpression, const int64_t* offsets,
+                             size_t depth, uintptr_t& resolvedAddress) const;
 
 private:
     // Enumerate all module handles for the target, growing the buffer until it

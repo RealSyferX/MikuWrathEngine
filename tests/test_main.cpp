@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "address_table.h"
 #include "patch_history.h"
+#include "pointer_chain_utils.h"
 
 #include <cstdio>
 #include <cstdint>
@@ -819,6 +820,46 @@ static void test_address_table_editing_state() {
 }
 
 // ============================================================
+// Pointer-chain parsing, arithmetic, and MWT3 persistence
+// ============================================================
+static void test_pointer_chains() {
+    std::vector<int64_t> offsets;
+    std::string error;
+    CHECK(ParseSignedHexOffsetList("20, 18 -8 +0x10", AddressEntry::kMaxPointerDepth, offsets, &error));
+    CHECK(offsets.size() == 4);
+    CHECK(offsets[0] == 0x20 && offsets[1] == 0x18 && offsets[2] == -0x8 && offsets[3] == 0x10);
+    CHECK(!ParseSignedHexOffsetList("20, nope", AddressEntry::kMaxPointerDepth, offsets, &error));
+    CHECK(!ParseSignedHexOffsetList("", AddressEntry::kMaxPointerDepth, offsets, &error));
+    CHECK(!ParseSignedHexOffsetList("1 2 3", 2, offsets, &error));
+    CHECK(IsAddressExpressionSyntax("game.exe+1234"));
+    CHECK(IsAddressExpressionSyntax("0x140001000"));
+    CHECK(!IsAddressExpressionSyntax("game.exe+"));
+    CHECK(!IsAddressExpressionSyntax("not an address"));
+
+    uintptr_t address = 0;
+    CHECK(AddSignedAddress(0x1000, -0x20, address) && address == 0xFE0);
+    CHECK(!AddSignedAddress(0, -1, address));
+    CHECK(!AddSignedAddress(std::numeric_limits<uintptr_t>::max(), 1, address));
+
+    const char* kPath = "mwe_test_pointer_table.mwt";
+    AddressTable out;
+    const int64_t chain[] = {0x20, -0x18};
+    CHECK(out.AddPointerChain("game.exe+1234", chain, 2, ValueType::Dword, "stable health"));
+    out.Entries()[0].frozen = true;
+    std::strcpy(out.Entries()[0].editValue, "99");
+    out.Save(kPath);
+    AddressTable in;
+    in.Load(kPath);
+    CHECK(in.Count() == 1);
+    const auto& e = in.Entries()[0];
+    CHECK(e.isPointerChain && e.pointerDepth == 2);
+    CHECK(std::strcmp(e.pointerBase, "game.exe+1234") == 0);
+    CHECK(e.pointerOffsets[0] == 0x20 && e.pointerOffsets[1] == -0x18);
+    CHECK(e.frozen && std::strcmp(e.frozenValue, "99") == 0);
+    std::remove(kPath);
+}
+
+// ============================================================
 // PatchHistory (pure undo/redo state transitions)
 // ============================================================
 static PatchRecord make_patch(uintptr_t address, uint8_t before, uint8_t after, const char* label = "patch") {
@@ -869,6 +910,7 @@ int main() {
     test_settings();
     test_address_table();
     test_address_table_editing_state();
+    test_pointer_chains();
     test_patch_history();
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

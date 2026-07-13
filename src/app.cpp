@@ -1,4 +1,5 @@
 #include "app.h"
+#include "pointer_chain_utils.h"
 #include "memory_viewer.h"
 #include "access_hits_window.h"
 #include "value_utils.h"
@@ -776,16 +777,23 @@ void App::RenderAddressTable() {
     // Toolbar
     int ty = rc.top + 3;
     if (UI::Button(m_ui, 30, {4, ty, 70, ty+20}, "Add")) {
+        m_addPointerChain = false;
+        m_addDialogError[0] = '\0';
         m_showAddDialog = true;
     }
-    if (UI::Button(m_ui, 31, {78, ty, 144, ty+20}, "Clear All")) {
+    if (UI::Button(m_ui, 34, {78, ty, 176, ty+20}, "Add Pointer")) {
+        m_addPointerChain = true;
+        m_addDialogError[0] = '\0';
+        m_showAddDialog = true;
+    }
+    if (UI::Button(m_ui, 31, {184, ty, 250, ty+20}, "Clear All")) {
         ClearAddressTableValueFocus();
         m_table.Clear();
     }
-    if (UI::Button(m_ui, 32, {152, ty, 200, ty+20}, "Save")) {
+    if (UI::Button(m_ui, 32, {258, ty, 306, ty+20}, "Save")) {
         m_pendingSaveTable = true;
     }
-    if (UI::Button(m_ui, 33, {208, ty, 256, ty+20}, "Load")) {
+    if (UI::Button(m_ui, 33, {314, ty, 362, ty+20}, "Load")) {
         m_pendingLoadTable = true;
     }
 
@@ -861,9 +869,17 @@ void App::RenderAddressTable() {
                       e.description, sizeof(e.description));
 
         // Address (display only)
-        char addrStr[32];
-        snprintf(addrStr, sizeof(addrStr), "0x%016llX", (unsigned long long)e.address);
-        UI::DrawText(m_ui.g, rc.left + colAddr, y + 3, addrStr, Theme::CLR_BLUE());
+        char addrStr[160];
+        uintptr_t effectiveAddress = 0;
+        if (e.isPointerChain) {
+            if (m_table.ResolveEffectiveAddress(m_process, e, effectiveAddress))
+                snprintf(addrStr, sizeof(addrStr), "PTR -> 0x%016llX", (unsigned long long)effectiveAddress);
+            else
+                snprintf(addrStr, sizeof(addrStr), "PTR -> unresolved");
+        } else {
+            snprintf(addrStr, sizeof(addrStr), "0x%016llX", (unsigned long long)e.address);
+        }
+        UI::DrawText(m_ui.g, rc.left + colAddr, y + 3, addrStr, e.isPointerChain ? Theme::NEON() : Theme::CLR_BLUE());
 
         // Type combo
         int ti = (int)e.type;
@@ -878,7 +894,9 @@ void App::RenderAddressTable() {
         e.isEditing = (m_ui.focusId == 1003 + idx * 6);
         if (valChanged) {
             if (m_ui.keyPressed && m_ui.keyCode == VK_RETURN) {
-                ::WriteValueString(m_process, e.address, e.type, e.editValue);
+                if (m_table.ResolveEffectiveAddress(m_process, e, effectiveAddress)) {
+                    ::WriteValueString(m_process, effectiveAddress, e.type, e.editValue);
+                }
                 // Mirror the committed value into the canonical frozen buffer so a
                 // frozen entry keeps holding the user's intended value.
                 strncpy(e.frozenValue, e.editValue, sizeof(e.frozenValue) - 1);
@@ -918,12 +936,12 @@ void App::RenderAddDialog() {
 
     // Clamp dialog size to the window so it never goes off-screen.
     int dlgW = std::min(400, std::max(300, w - 20));
-    int dlgH = std::min(200, std::max(160, h - 20));
+    int dlgH = std::min(m_addPointerChain ? 250 : 200, std::max(m_addPointerChain ? 210 : 160, h - 20));
     RECT dlg = {w/2 - dlgW/2, h/2 - dlgH/2, w/2 + dlgW/2, h/2 + dlgH/2};
     UI::FillRect(m_ui.g, dlg, Theme::BG_PANEL());
     UI::DrawNeonBorder(m_ui.g, dlg.left, dlg.top, dlg.right-dlg.left-1, dlg.bottom-dlg.top-1, Theme::NEON());
 
-    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 8, "Add Address Manually", Theme::CLR_TEXT());
+    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 8, m_addPointerChain ? "Add Pointer Chain" : "Add Address Manually", Theme::CLR_TEXT());
 
     // Address field
     UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 32, "Address:", Theme::CLR_TEXT());
@@ -932,32 +950,55 @@ void App::RenderAddDialog() {
     }
     UI::TextInput(m_ui, 6000, {dlg.left + 80, dlg.top + 30, dlg.right - 10, dlg.top + 52}, m_addAddrBuf, sizeof(m_addAddrBuf));
 
+    int typeY = 58;
+    if (m_addPointerChain) {
+        UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 58, "Offsets:", Theme::CLR_TEXT());
+        if (m_addOffsetsBuf[0] == '\0' && m_ui.focusId != 6005)
+            UI::DrawText(m_ui.g, dlg.left + 82, dlg.top + 59, "20, 18 or 20 -8", Theme::CLR_DIM());
+        UI::TextInput(m_ui, 6005, {dlg.left + 80, dlg.top + 56, dlg.right - 10, dlg.top + 78}, m_addOffsetsBuf, sizeof(m_addOffsetsBuf));
+        typeY = 84;
+    }
+
     // Type field
-    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 58, "Type:", Theme::CLR_TEXT());
+    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + typeY, "Type:", Theme::CLR_TEXT());
     const char* typeNames[] = {"Byte","2 Bytes","4 Bytes","8 Bytes","Float","Double","String","AOB"};
-    UI::ComboBox(m_ui, 6001, {dlg.left + 80, dlg.top + 56, dlg.left + 180, dlg.top + 78}, typeNames, 8, &m_addTypeIdx);
+    UI::ComboBox(m_ui, 6001, {dlg.left + 80, dlg.top + typeY - 2, dlg.left + 180, dlg.top + typeY + 20}, typeNames, 8, &m_addTypeIdx);
 
     // Description field
-    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 84, "Desc:", Theme::CLR_TEXT());
-    UI::TextInput(m_ui, 6002, {dlg.left + 80, dlg.top + 82, dlg.right - 10, dlg.top + 104}, m_addDescBuf, sizeof(m_addDescBuf));
+    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + typeY + 26, "Desc:", Theme::CLR_TEXT());
+    UI::TextInput(m_ui, 6002, {dlg.left + 80, dlg.top + typeY + 24, dlg.right - 10, dlg.top + typeY + 46}, m_addDescBuf, sizeof(m_addDescBuf));
+    if (m_addDialogError[0]) UI::DrawText(m_ui.g, dlg.left + 10, dlg.bottom - 54, m_addDialogError, Theme::CLR_RED());
 
     // OK / Cancel buttons — anchored to the dialog bottom so they stay
     // visible even when the dialog height is clamped.
     int btnY = dlg.bottom - 30;
     if (UI::Button(m_ui, 6003, {dlg.right - 180, btnY, dlg.right - 100, btnY + 22}, "OK")) {
-        // Route through the canonical parser so module+offset offsets are
-        // interpreted as hex (Cheat Engine convention), matching the Memory
-        // Viewer's Go-To and ProcessManager::ParseAddressString everywhere else.
-        uintptr_t addr = m_process.ParseAddressString(m_addAddrBuf);
-        m_table.Add(addr, (ValueType)m_addTypeIdx, m_addDescBuf);
-        m_showAddDialog = false;
-        m_addAddrBuf[0] = '\0';
-        m_addDescBuf[0] = '\0';
-        m_ui.focusId = -1;
+        if (m_addPointerChain && !IsAddressExpressionSyntax(m_addAddrBuf)) {
+            strncpy(m_addDialogError, "Enter a valid hex address or module+offset", sizeof(m_addDialogError) - 1);
+        } else if (m_addPointerChain) {
+            std::vector<int64_t> offsets;
+            std::string error;
+            if (!ParseSignedHexOffsetList(m_addOffsetsBuf, AddressEntry::kMaxPointerDepth, offsets, &error)) {
+                strncpy(m_addDialogError, error.c_str(), sizeof(m_addDialogError) - 1);
+            } else if (!m_table.AddPointerChain(m_addAddrBuf, offsets.data(), offsets.size(), (ValueType)m_addTypeIdx, m_addDescBuf)) {
+                strncpy(m_addDialogError, "Could not create pointer chain", sizeof(m_addDialogError) - 1);
+            } else {
+                m_showAddDialog = false;
+            }
+        } else {
+            uintptr_t addr = m_process.ParseAddressString(m_addAddrBuf);
+            m_table.Add(addr, (ValueType)m_addTypeIdx, m_addDescBuf);
+            m_showAddDialog = false;
+        }
+        if (!m_showAddDialog) {
+            m_addAddrBuf[0] = m_addOffsetsBuf[0] = m_addDescBuf[0] = m_addDialogError[0] = '\0';
+            m_ui.focusId = -1;
+        }
     }
     // Cancel button
     if (UI::Button(m_ui, 6004, {dlg.right - 90, btnY, dlg.right - 10, btnY + 22}, "Cancel")) {
         m_showAddDialog = false;
+        m_addDialogError[0] = '\0';
         m_ui.focusId = -1;
     }
 }
@@ -1655,6 +1696,7 @@ void App::ProcessPendingActions() {
         AppendMenuA(menu, MF_STRING, 1, "Browse in Memory Viewer");
         AppendMenuA(menu, MF_STRING, 2, "Copy Address");
         AppendMenuA(menu, MF_STRING, 3, "Copy Value");
+        AppendMenuA(menu, MF_STRING, 8, "Add Pointer Chain");
         AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuA(menu, MF_STRING, 5, "Find what accesses this address");
         AppendMenuA(menu, MF_STRING, 6, "Find what writes to this address");
@@ -1667,13 +1709,17 @@ void App::ProcessPendingActions() {
         int res = (int)TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, m_hwnd, nullptr);
         DestroyMenu(menu);
         if (idx < entries.size()) {
+            uintptr_t resolvedAddress = 0;
+            bool isResolved = m_table.ResolveEffectiveAddress(m_process, entries[idx], resolvedAddress);
             switch (res) {
-            case 1: m_pendingGoTo = true; m_pendingGoToAddr = entries[idx].address; m_pendingToggleMemViewer = true; break;
-            case 2: { char b[32]; snprintf(b,sizeof(b),"0x%llX",(unsigned long long)entries[idx].address); CopyToClipboard(m_hwnd, b); } break;
+            case 1: if (isResolved) { m_pendingGoTo = true; m_pendingGoToAddr = resolvedAddress; m_pendingToggleMemViewer = true; } break;
+            case 2: if (isResolved) { char b[32]; snprintf(b,sizeof(b),"0x%llX",(unsigned long long)resolvedAddress); CopyToClipboard(m_hwnd, b); } break;
             case 3: CopyToClipboard(m_hwnd, entries[idx].editValue); break;
             case 4: ClearAddressTableValueFocus(); m_table.Remove(idx); break;
+            case 8: m_addPointerChain = true; m_addDialogError[0] = '\0'; m_showAddDialog = true; break;
             case 5: { // Find accesses
-                uintptr_t addr = entries[idx].address;
+                if (!isResolved) break;
+                uintptr_t addr = resolvedAddress;
                 size_t sz = ValueTypeSize(entries[idx].type);
                 if (sz == 0) sz = 4;
                 m_debugger.SetType((DebuggerType)m_settings.debuggerType);
@@ -1690,7 +1736,8 @@ void App::ProcessPendingActions() {
                 }
             } break;
             case 6: { // Find writes
-                uintptr_t addr = entries[idx].address;
+                if (!isResolved) break;
+                uintptr_t addr = resolvedAddress;
                 size_t sz = ValueTypeSize(entries[idx].type);
                 if (sz == 0) sz = 4;
                 m_debugger.SetType((DebuggerType)m_settings.debuggerType);
@@ -1707,9 +1754,10 @@ void App::ProcessPendingActions() {
                 }
             } break;
             case 7: { // Set breakpoint
+                if (!isResolved) break;
                 m_debugger.SetType((DebuggerType)m_settings.debuggerType);
                 if (!m_debugger.IsAttached()) m_debugger.Attach();
-                m_debugger.AddBreakpoint(entries[idx].address, BreakType::Execute, 1, entries[idx].description);
+                m_debugger.AddBreakpoint(resolvedAddress, BreakType::Execute, 1, entries[idx].description);
                 m_showBreakpoints = true;
             } break;
             }

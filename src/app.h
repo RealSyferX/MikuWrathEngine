@@ -115,7 +115,10 @@ private:
 
     // Manual add-address dialog state
     bool m_showAddDialog = false;
+    bool m_addPointerChain = false;
     char m_addAddrBuf[64] = {};
+    char m_addOffsetsBuf[256] = {};
+    char m_addDialogError[128] = {};
     int m_addTypeIdx = 2; // 4 Bytes
     char m_addDescBuf[128] = {};
 
