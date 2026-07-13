@@ -14,6 +14,7 @@
 #include "scanner.h"
 #include "parse_utils.h"
 #include "scan_chunk.h"
+#include "scan_range_utils.h"
 #include "types.h"
 #include "settings.h"
 #include "address_table.h"
@@ -346,6 +347,38 @@ static void test_plain_hex_edge() {
     CHECK(ParsePlainHexAddress("1Fzz") == 0x1Full);
     // Whitespace-only -> no digits -> 0.
     CHECK(ParsePlainHexAddress("   ") == 0ull);
+}
+
+// ============================================================
+// Custom scan range normalization (process-independent)
+// ============================================================
+static void test_scan_range_normalization() {
+    NormalizedScanRange range;
+
+    CHECK(NormalizeScanRange(0x1000, 0x2000, range));
+    CHECK(range.base == 0x1000);
+    CHECK(range.size == 0x1000);
+
+    // Zero starts and non-increasing endpoints are never valid scan ranges.
+    CHECK(!NormalizeScanRange(0, 0x2000, range));
+    CHECK(!NormalizeScanRange(0x2000, 0x2000, range));
+    CHECK(!NormalizeScanRange(0x3000, 0x2000, range));
+
+    // The largest representable exclusive end remains valid: subtraction is
+    // safe and no end-address addition is needed to normalize it.
+    const uintptr_t max = std::numeric_limits<uintptr_t>::max();
+    CHECK(NormalizeScanRange(max - 1, max, range));
+    CHECK(range.base == max - 1);
+    CHECK(range.size == 1);
+
+    std::vector<MemoryRegion> regions = {{0x1800, 0x400, PAGE_READONLY, false}};
+    CHECK(ScanRangeIntersectsRegions(NormalizedScanRange{0x1000, 0x1000}, regions));
+    CHECK(!ScanRangeIntersectsRegions(NormalizedScanRange{0x1000, 0x400}, regions));
+
+    // An endpoint calculation near uintptr_t's limit must saturate instead of
+    // wrapping to a low address and spuriously rejecting the overlap.
+    regions = {{max - 4, 4, PAGE_READONLY, false}};
+    CHECK(ScanRangeIntersectsRegions(NormalizedScanRange{max - 8, 16}, regions));
 }
 
 // ============================================================
@@ -789,6 +822,7 @@ int main() {
     test_parse_value_to_bytes();
     test_address_parsing();
     test_plain_hex_edge();
+    test_scan_range_normalization();
     test_compute_scan_chunks();
     test_settings();
     test_address_table();

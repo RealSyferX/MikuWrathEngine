@@ -2,6 +2,7 @@
 #include "memory_viewer.h"
 #include "access_hits_window.h"
 #include "value_utils.h"
+#include "scan_range_utils.h"
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -96,9 +97,11 @@ void App::ComputeLayout(int w, int h) {
     m_layout.menuBar = { 0, y, w, y + Theme::MENU_H + fontAdj }; y += Theme::MENU_H + fontAdj;
     m_layout.processBar = { 0, y, w, y + 28 + fontAdj * 2 }; y += 28 + fontAdj * 2;
 
-    // Scan panel height is dynamic: when the window is narrow the Region
-    // combo wraps onto a third row, so the panel needs more vertical space.
-    int scanH = (w < 700 ? 80 : 52) + fontAdj * 4;
+    // Scope details occupy a third row; custom ranges also show validation
+    // feedback beneath their fields.
+    int scanH = m_scanScope == 2 ? 106 : (m_scanScope == 1 || w < 700 ? 80 : 52);
+    if (w < 700 && m_scanScope == 2) scanH = 132;
+    scanH += fontAdj * 4;
     m_layout.scanPanel = { 0, y, w, y + scanH }; y += scanH;
 
     // Remaining vertical space is split between results and the address
@@ -513,8 +516,7 @@ void App::RenderScanPanel() {
         cx += 105;
     }
 
-    // Region combo — restrict scan to a specific module (or All)
-    // Refresh module cache periodically so the combo stays current
+    // Refresh module cache periodically so the Selected Module scope stays current.
     m_moduleCacheTimer += m_dt;
     if (m_cachedModules.empty() || m_moduleCacheTimer >= 2.0f) {
         if (m_process.IsOpen()) {
@@ -522,23 +524,21 @@ void App::RenderScanPanel() {
         }
         m_moduleCacheTimer = 0.0f;
     }
-    // Rebuild the persistent const-char* array from cached module names
-    m_scanModuleItems[0] = "All";
-    m_scanModuleCount = 1;
+    // Rebuild the persistent const-char* array from cached module names.
+    m_scanModuleCount = 0;
     for (size_t i = 0; i < m_cachedModules.size() && m_scanModuleCount < 64; i++) {
         m_scanModuleItems[m_scanModuleCount++] = m_cachedModules[i].name.c_str();
     }
     if (m_scanModuleIdx >= m_scanModuleCount) m_scanModuleIdx = 0;
 
-    bool regionOnRow3 = false;
-    if (cx + 200 < row1Right) {
-        // Region fits on row 1
-        UI::DrawText(m_ui.g, cx, y1+3, "Region:", Theme::CLR_TEXT());
-        UI::ComboBox(m_ui, 28, {cx + 50, y1, cx + 200, y1+22},
-                     m_scanModuleItems, m_scanModuleCount, &m_scanModuleIdx);
+    const char* scopeItems[] = {"All Memory", "Selected Module", "Custom Range"};
+    bool scopeOnDetailRow = cx + 190 >= row1Right;
+    if (!scopeOnDetailRow) {
+        UI::DrawText(m_ui.g, cx, y1+3, "Scope:", Theme::CLR_TEXT());
+        UI::ComboBox(m_ui, 28, {cx + 45, y1, cx + 190, y1+22}, scopeItems, 3, &m_scanScope);
     } else {
-        // Region wraps to row 3 (panel is 70px tall when w < 700)
-        regionOnRow3 = true;
+        UI::DrawText(m_ui.g, 8, rc.top + 56 + 3, "Scope:", Theme::CLR_TEXT());
+        UI::ComboBox(m_ui, 28, {53, rc.top + 56, 198, rc.top + 78}, scopeItems, 3, &m_scanScope);
     }
 
     // ---- Row 2: Value input, Scan/Stop button, Reset ----
@@ -617,13 +617,33 @@ void App::RenderScanPanel() {
         }
     }
 
-    // ---- Row 3: Region combo (only when wrapped) ----
-    if (regionOnRow3) {
-        int y3 = rc.top + 56;
-        UI::DrawText(m_ui.g, 8, y3+3, "Region:", Theme::CLR_TEXT());
-        int regW = std::min(200, w - 58 - 8);
-        UI::ComboBox(m_ui, 28, {58, y3, 58 + regW, y3+22},
-                     m_scanModuleItems, m_scanModuleCount, &m_scanModuleIdx);
+    // ---- Row 3/4: scope details ----
+    int y3 = rc.top + 56;
+    int scopeDetailY = scopeOnDetailRow ? y3 + 26 : y3;
+    if (m_scanScope == 1) {
+        UI::DrawText(m_ui.g, 8, scopeDetailY+3, "Module:", Theme::CLR_TEXT());
+        int moduleW = std::min(260, w - 70 - 8);
+        if (m_scanModuleCount > 0) {
+            UI::ComboBox(m_ui, 29, {70, scopeDetailY, 70 + moduleW, scopeDetailY+22},
+                         m_scanModuleItems, m_scanModuleCount, &m_scanModuleIdx);
+        } else {
+            UI::DrawText(m_ui.g, 70, scopeDetailY+3, "No modules available", Theme::CLR_DIM());
+        }
+    } else if (m_scanScope == 2) {
+        UI::DrawText(m_ui.g, 8, scopeDetailY+3, "Start:", Theme::CLR_TEXT());
+        int startLeft = 50;
+        int fieldW = std::max(90, (w - startLeft - 82) / 2);
+        UI::TextInput(m_ui, 29, {startLeft, scopeDetailY, startLeft + fieldW, scopeDetailY+22},
+                      m_scanRangeStartBuf, sizeof(m_scanRangeStartBuf));
+        int endLeft = startLeft + fieldW + 35;
+        UI::DrawText(m_ui.g, endLeft - 30, scopeDetailY+3, "End:", Theme::CLR_TEXT());
+        UI::TextInput(m_ui, 30, {endLeft, scopeDetailY, w - 8, scopeDetailY+22},
+                      m_scanRangeEndBuf, sizeof(m_scanRangeEndBuf));
+        const char* message = m_scanRangeError.empty()
+            ? "End is exclusive. Addresses support module+offset."
+            : m_scanRangeError.c_str();
+        UI::DrawText(m_ui.g, 8, scopeDetailY + 28, message,
+                     m_scanRangeError.empty() ? Theme::CLR_DIM() : Theme::CLR_RED());
     }
 }
 
@@ -1332,6 +1352,13 @@ void App::RenderRegionList() {
             GoToAddress(r.base);
             m_showRegionList = false;
         }
+        if (m_ui.PtInRect(rowRc) && m_ui.mouseRightPressed) {
+            m_pendingCtxMenu = 4;
+            m_pendingCtxX = m_ui.mouse.x;
+            m_pendingCtxY = m_ui.mouse.y;
+            m_pendingCtxAddr = r.base;
+            m_pendingCtxRegionSize = r.size;
+        }
     }
 
     // Scrollbar
@@ -1451,14 +1478,31 @@ void App::ShowTableContextMenu(int x, int y, size_t entryIdx) {
 // Actions
 // ============================================================
 void App::DoNewScan() {
-    // Set scan range based on selected module
-    if (m_scanModuleIdx > 0 && m_scanModuleIdx < m_scanModuleCount) {
-        int modIdx = m_scanModuleIdx - 1;
-        if (modIdx < (int)m_cachedModules.size()) {
-            m_scanner.SetScanRange(m_cachedModules[modIdx].base, m_cachedModules[modIdx].size);
+    m_scanRangeError.clear();
+    if (m_scanScope == 0) {
+        m_scanner.SetScanRange(0, 0); // All memory
+    } else if (m_scanScope == 1) {
+        if (m_scanModuleIdx < 0 || m_scanModuleIdx >= (int)m_cachedModules.size()) {
+            m_scanRangeError = "Select a module before scanning.";
+            return;
         }
+        const auto& module = m_cachedModules[m_scanModuleIdx];
+        m_scanner.SetScanRange(module.base, module.size);
     } else {
-        m_scanner.SetScanRange(0, 0); // All regions
+        // Parse through ProcessManager so hex and module+offset syntax match
+        // the rest of the application.
+        uintptr_t start = m_process.ParseAddressString(m_scanRangeStartBuf);
+        uintptr_t end = m_process.ParseAddressString(m_scanRangeEndBuf);
+        NormalizedScanRange range;
+        if (!NormalizeScanRange(start, end, range)) {
+            m_scanRangeError = "Enter a nonzero Start and an End greater than Start.";
+            return;
+        }
+        if (!ScanRangeIntersectsRegions(range, m_process.EnumerateRegions(false))) {
+            m_scanRangeError = "Range does not intersect committed readable memory.";
+            return;
+        }
+        m_scanner.SetScanRange(range.base, range.size);
     }
 
     m_scanner.NewScanAsync(CurrentType(), m_scanTypeIdx, m_valueBuf, m_valueBuf2, m_hexMode, m_writableOnly);
@@ -1682,6 +1726,30 @@ void App::ProcessPendingActions() {
         switch (res) {
         case 1: m_pendingGoTo = true; m_pendingGoToAddr = m_pendingCtxAddr; m_pendingToggleMemViewer = true; m_showModuleList = false; break;
         case 2: { char b[32]; snprintf(b,sizeof(b),"0x%llX",(unsigned long long)m_pendingCtxAddr); CopyToClipboard(m_hwnd, b); } break;
+        }
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
+
+    // Pending context menu (memory regions)
+    if (m_pendingCtxMenu == 4) {
+        m_pendingCtxMenu = 0;
+        HMENU menu = CreatePopupMenu();
+        AppendMenuA(menu, MF_STRING, 1, "Scan This Region");
+        POINT pt = {m_pendingCtxX, m_pendingCtxY};
+        ClientToScreen(m_hwnd, &pt);
+        int res = (int)TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, m_hwnd, nullptr);
+        DestroyMenu(menu);
+        if (res == 1) {
+            uintptr_t end = UINTPTR_MAX;
+            if (m_pendingCtxRegionSize <= UINTPTR_MAX - m_pendingCtxAddr)
+                end = m_pendingCtxAddr + (uintptr_t)m_pendingCtxRegionSize;
+            snprintf(m_scanRangeStartBuf, sizeof(m_scanRangeStartBuf), "0x%llX",
+                     (unsigned long long)m_pendingCtxAddr);
+            snprintf(m_scanRangeEndBuf, sizeof(m_scanRangeEndBuf), "0x%llX",
+                     (unsigned long long)end);
+            m_scanScope = 2;
+            m_scanRangeError.clear();
+            m_showRegionList = false;
         }
         InvalidateRect(m_hwnd, nullptr, FALSE);
     }

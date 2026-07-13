@@ -207,11 +207,21 @@ void Scanner::NewScanWorker(ValueType type, int scanType,
     // Filter to scan range if one is set (m_scanSize > 0)
     if (m_scanSize > 0) {
         std::vector<MemoryRegion> filtered;
-        uintptr_t scanEnd = m_scanBase + m_scanSize;
+        uintptr_t scanEnd = UINTPTR_MAX;
+        if (m_scanSize <= UINTPTR_MAX - m_scanBase)
+            scanEnd = m_scanBase + m_scanSize;
         for (auto& r : regions) {
-            uintptr_t rEnd = r.base + r.size;
+            uintptr_t rEnd = UINTPTR_MAX;
+            if (r.size <= UINTPTR_MAX - r.base)
+                rEnd = r.base + r.size;
             if (r.base < scanEnd && rEnd > m_scanBase) {
-                filtered.push_back(r);
+                uintptr_t clippedBase = std::max(r.base, m_scanBase);
+                uintptr_t clippedEnd = std::min(rEnd, scanEnd);
+                if (clippedEnd > clippedBase) {
+                    r.base = clippedBase;
+                    r.size = (size_t)(clippedEnd - clippedBase);
+                    filtered.push_back(r);
+                }
             }
         }
         regions = std::move(filtered);

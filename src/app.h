@@ -62,10 +62,14 @@ private:
     bool m_hexMode = false;
     bool m_writableOnly = true;
 
-    // Scan region combo (0=All, 1+=module index into m_cachedModules)
+    // Scan scope: All Memory, one selected module, or a user-entered range.
+    int m_scanScope = 0;
     int m_scanModuleIdx = 0;
     const char* m_scanModuleItems[64] = {};
-    int m_scanModuleCount = 1;
+    int m_scanModuleCount = 0;
+    char m_scanRangeStartBuf[128] = {};
+    char m_scanRangeEndBuf[128] = {};
+    std::string m_scanRangeError;
 
     std::vector<uintptr_t> m_results;
     int m_resultsScroll = 0;
@@ -100,9 +104,10 @@ private:
     int m_pendingMenu = -1;        // 0=File, 1=Tools, 2=Help
     bool m_pendingSaveTable = false;
     bool m_pendingLoadTable = false;
-    int m_pendingCtxMenu = 0;      // 0=none, 1=result, 2=table, 3=module
+    int m_pendingCtxMenu = 0;      // 0=none, 1=result, 2=table, 3=module, 4=region
     int m_pendingCtxX = 0, m_pendingCtxY = 0;
     uintptr_t m_pendingCtxAddr = 0;
+    size_t m_pendingCtxRegionSize = 0;
     size_t m_pendingCtxEntryIdx = 0;
     bool m_pendingToggleMemViewer = false;
     bool m_pendingGoTo = false;
