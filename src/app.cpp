@@ -53,6 +53,7 @@ App::~App() {
     // invalidate that handle out from under it. Reset() cancels and joins.
     m_scanner.Reset();
     m_debugger.Detach();
+    m_memViewer->ClearPatchHistory();
     m_process.CloseTarget();
 }
 
@@ -160,6 +161,7 @@ void App::UpdateState() {
                     m_scanner.Reset();
                     m_scanner.SetScanRange(0, 0);
                     m_debugger.Detach();
+                    m_memViewer->ClearPatchHistory();
                     m_attachFailed = false;
                     if (m_process.OpenTarget(p.pid)) {
                         m_disasm.Init(m_process.Is64Bit());
@@ -439,6 +441,7 @@ void App::RenderProcessBar() {
             m_scanner.Reset();
             m_scanner.SetScanRange(0, 0);
             m_debugger.Detach();
+            m_memViewer->ClearPatchHistory();
             m_process.CloseTarget();
             m_scanModuleIdx = 0;
             m_results.clear();
@@ -1245,6 +1248,7 @@ void App::RenderProcessPicker() {
             m_scanner.Reset();
             m_scanner.SetScanRange(0, 0);
             m_debugger.Detach();
+            m_memViewer->ClearPatchHistory();
             m_attachFailed = false;
             if (m_process.OpenTarget(filtered[idx]->pid)) {
                 m_disasm.Init(m_process.Is64Bit());

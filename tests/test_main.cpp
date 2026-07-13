@@ -18,6 +18,7 @@
 #include "types.h"
 #include "settings.h"
 #include "address_table.h"
+#include "patch_history.h"
 
 #include <cstdio>
 #include <cstdint>
@@ -817,6 +818,47 @@ static void test_address_table_editing_state() {
     CHECK(!entries[2].isEditing);
 }
 
+// ============================================================
+// PatchHistory (pure undo/redo state transitions)
+// ============================================================
+static PatchRecord make_patch(uintptr_t address, uint8_t before, uint8_t after, const char* label = "patch") {
+    PatchRecord patch;
+    patch.address = address;
+    patch.original = {before};
+    patch.replacement = {after};
+    patch.label = label;
+    return patch;
+}
+
+static void test_patch_history() {
+    PatchHistory history(2, 16);
+    history.Record(make_patch(0x1000, 1, 2, "first"));
+    history.Record(make_patch(0x2000, 3, 4, "second"));
+    CHECK(history.CanUndo());
+    CHECK(history.UndoCandidate()->address == 0x2000); // newest first
+    CHECK(history.UndoMatches({4}));
+    CHECK(!history.UndoMatches({3}));                  // mismatch refusal
+
+    history.CompleteUndo();
+    CHECK(history.RedoCandidate()->address == 0x2000);
+    CHECK(history.RedoMatches({3}));
+    CHECK(!history.RedoMatches({4}));                  // mismatch refusal
+    history.CompleteRedo();
+    CHECK(history.UndoCandidate()->address == 0x2000);
+
+    history.CompleteUndo();
+    history.Record(make_patch(0x3000, 5, 6, "third"));
+    CHECK(!history.CanRedo());                         // new edit invalidates redo
+    CHECK(history.UndoCandidate()->address == 0x3000);
+
+    history.Record(make_patch(0x4000, 7, 8, "fourth"));
+    history.Record(make_patch(0x5000, 9, 10, "fifth"));
+    CHECK(history.UndoCount() == 2);                   // cap evicts oldest
+    CHECK(history.UndoCandidate()->address == 0x5000);
+    history.CompleteUndo();
+    CHECK(history.UndoCandidate()->address == 0x4000);
+}
+
 int main() {
     test_parse_aob();
     test_parse_value_to_bytes();
@@ -827,6 +869,7 @@ int main() {
     test_settings();
     test_address_table();
     test_address_table_editing_state();
+    test_patch_history();
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {

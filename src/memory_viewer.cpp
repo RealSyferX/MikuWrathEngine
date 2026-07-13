@@ -63,6 +63,12 @@ void MemoryViewer::Hide() {
     if (m_hwnd) ShowWindow(m_hwnd, SW_HIDE);
 }
 
+void MemoryViewer::ClearPatchHistory() {
+    m_history.Clear();
+    m_historyPid = 0;
+    SetHistoryStatus("Undo/Redo: Ctrl+Z / Ctrl+Y");
+}
+
 void MemoryViewer::ProcessPendingActions() {
     if (m_ui.pendingComboId != -1) {
         HMENU menu = CreatePopupMenu();
@@ -265,8 +271,7 @@ void MemoryViewer::ScrollDisasm(int lines) {
 void MemoryViewer::DoNOP(uintptr_t addr, size_t len) {
     if (!m_pm || !m_pm->IsOpen() || len == 0) return;
     std::vector<uint8_t> nops(len, 0x90);
-    m_pm->Write(addr, nops.data(), len);
-    RefreshDisasm();
+    ApplyPatch(addr, nops.data(), len, "NOP");
 }
 
 // Parse a single hex byte token. Returns true and fills 'out' only if the
@@ -292,9 +297,86 @@ void MemoryViewer::DoPatch(uintptr_t addr, const char* hexStr) {
         bytes.push_back(b);
     }
     if (!bytes.empty()) {
-        m_pm->Write(addr, bytes.data(), bytes.size());
-        RefreshDisasm();
+        ApplyPatch(addr, bytes.data(), bytes.size(), "Patch bytes");
     }
+}
+
+void MemoryViewer::EnsureHistoryTarget() {
+    const DWORD pid = (m_pm && m_pm->IsOpen()) ? m_pm->GetPid() : 0;
+    if (pid != m_historyPid) {
+        m_history.Clear();
+        m_historyPid = pid;
+        SetHistoryStatus("Undo/Redo: Ctrl+Z / Ctrl+Y");
+    }
+}
+
+void MemoryViewer::SetHistoryStatus(const char* status) {
+    snprintf(m_historyStatus, sizeof(m_historyStatus), "%s", status);
+}
+
+bool MemoryViewer::ApplyPatch(uintptr_t addr, const uint8_t* replacement, size_t len, const char* label) {
+    EnsureHistoryTarget();
+    if (!m_pm || !m_pm->IsOpen() || !replacement || len == 0) {
+        SetHistoryStatus("Patch failed");
+        return false;
+    }
+    std::vector<uint8_t> original(len);
+    if (!m_pm->Read(addr, original.data(), len) || !m_pm->Write(addr, replacement, len)) {
+        SetHistoryStatus("Patch failed");
+        return false;
+    }
+    PatchRecord record;
+    record.address = addr;
+    record.original = std::move(original);
+    record.replacement.assign(replacement, replacement + len);
+    record.label = label;
+    m_history.Record(std::move(record));
+    snprintf(m_historyStatus, sizeof(m_historyStatus), "%s applied (Ctrl+Z)", label);
+    RefreshDisasm();
+    return true;
+}
+
+void MemoryViewer::UndoPatch() {
+    EnsureHistoryTarget();
+    const PatchRecord* patch = m_history.UndoCandidate();
+    if (!patch) { SetHistoryStatus("Nothing to undo"); return; }
+    std::vector<uint8_t> current(patch->replacement.size());
+    if (!m_pm || !m_pm->Read(patch->address, current.data(), current.size()) || !m_history.UndoMatches(current)) {
+        SetHistoryStatus("Memory changed externally");
+        return;
+    }
+    if (!m_pm->Write(patch->address, patch->original.data(), patch->original.size())) {
+        SetHistoryStatus("Undo failed");
+        return;
+    }
+    std::string label = patch->label;
+    m_history.CompleteUndo();
+    snprintf(m_historyStatus, sizeof(m_historyStatus), "Undid %s (Ctrl+Y)", label.c_str());
+    RefreshDisasm();
+}
+
+void MemoryViewer::RedoPatch() {
+    EnsureHistoryTarget();
+    const PatchRecord* patch = m_history.RedoCandidate();
+    if (!patch) { SetHistoryStatus("Nothing to redo"); return; }
+    std::vector<uint8_t> current(patch->original.size());
+    if (!m_pm || !m_pm->Read(patch->address, current.data(), current.size()) || !m_history.RedoMatches(current)) {
+        SetHistoryStatus("Memory changed externally");
+        return;
+    }
+    if (!m_pm->Write(patch->address, patch->replacement.data(), patch->replacement.size())) {
+        SetHistoryStatus("Redo failed");
+        return;
+    }
+    std::string label = patch->label;
+    m_history.CompleteRedo();
+    snprintf(m_historyStatus, sizeof(m_historyStatus), "Redid %s (Ctrl+Z)", label.c_str());
+    RefreshDisasm();
+}
+
+void MemoryViewer::ResetPendingHexNibble() {
+    m_hexNibble = 0;
+    m_hexPendingByte = 0;
 }
 
 void MemoryViewer::ShowContextMenu(int x, int y, uintptr_t addr, bool isDisasm, size_t instSize) {
@@ -318,6 +400,9 @@ void MemoryViewer::ShowContextMenu(int x, int y, uintptr_t addr, bool isDisasm, 
     if (isDisasm) AppendMenuA(menu, MF_STRING, 7, "Go to Disasm");
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING, 8, "Copy Address");
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(menu, MF_STRING | (m_history.CanUndo() ? MF_ENABLED : MF_GRAYED), 11, "Undo Patch\tCtrl+Z");
+    AppendMenuA(menu, MF_STRING | (m_history.CanRedo() ? MF_ENABLED : MF_GRAYED), 12, "Redo Patch\tCtrl+Y");
 
     POINT pt = { x, y };
     ClientToScreen(m_hwnd, &pt);
@@ -365,6 +450,8 @@ void MemoryViewer::ShowContextMenu(int x, int y, uintptr_t addr, bool isDisasm, 
         }
         m_showAsmPopup = true;
     } break;
+    case 11: UndoPatch(); break;
+    case 12: RedoPatch(); break;
     }
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
@@ -430,15 +517,16 @@ void MemoryViewer::OnChar(wchar_t ch) {
             uint8_t current = 0;
             if (m_pm && m_pm->IsOpen() && m_pm->Read(addr, &current, 1)) {
                 if (m_hexNibble == 0) {
-                    current = (uint8_t)((current & 0x0F) | (val << 4));
+                    // Keep the first nibble local; only a completed byte is a
+                    // reversible patch.
+                    m_hexPendingByte = (uint8_t)((current & 0x0F) | (val << 4));
+                    m_hexNibble = 1;
                 } else {
-                    current = (uint8_t)((current & 0xF0) | val);
+                    const uint8_t replacement = (uint8_t)((m_hexPendingByte & 0xF0) | val);
+                    ApplyPatch(addr, &replacement, 1, "Inline hex edit");
+                    ResetPendingHexNibble();
                 }
-                m_pm->Write(addr, &current, 1);
-
-                m_hexNibble++;
-                if (m_hexNibble >= 2) {
-                    m_hexNibble = 0;
+                if (m_hexNibble == 0) {
                     m_hexSelCol++;
                     if (m_hexSelCol >= m_hexCols) {
                         m_hexSelCol = 0;
@@ -449,6 +537,8 @@ void MemoryViewer::OnChar(wchar_t ch) {
                         }
                     }
                 }
+            } else {
+                SetHistoryStatus("Patch failed");
             }
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return;
@@ -463,6 +553,9 @@ void MemoryViewer::OnChar(wchar_t ch) {
 }
 
 void MemoryViewer::OnKeyDown(WPARAM key) {
+    const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (ctrl && key == 'Z') { UndoPatch(); InvalidateRect(m_hwnd, nullptr, FALSE); return; }
+    if (ctrl && key == 'Y') { RedoPatch(); InvalidateRect(m_hwnd, nullptr, FALSE); return; }
     // Hex editing mode: handle navigation before anything else
     if (m_hexEditing) {
         switch (key) {
@@ -473,7 +566,7 @@ void MemoryViewer::OnKeyDown(WPARAM key) {
                 m_hexSelCol = m_hexCols - 1;
                 m_hexSelLine--;
             }
-            m_hexNibble = 0;
+            ResetPendingHexNibble();
             break;
         case VK_RIGHT:
             if (m_hexSelCol < m_hexCols - 1) {
@@ -486,11 +579,11 @@ void MemoryViewer::OnKeyDown(WPARAM key) {
                     m_hexSelLine = m_hexLines - 1;
                 }
             }
-            m_hexNibble = 0;
+            ResetPendingHexNibble();
             break;
         case VK_UP:
             if (m_hexSelLine > 0) m_hexSelLine--;
-            m_hexNibble = 0;
+            ResetPendingHexNibble();
             break;
         case VK_DOWN:
             m_hexSelLine++;
@@ -498,12 +591,13 @@ void MemoryViewer::OnKeyDown(WPARAM key) {
                 ScrollHex(1);
                 m_hexSelLine = m_hexLines - 1;
             }
-            m_hexNibble = 0;
+            ResetPendingHexNibble();
             break;
         case VK_ESCAPE:
             m_hexEditing = false;
             m_hexSelLine = -1;
             m_hexSelCol = -1;
+            ResetPendingHexNibble();
             break;
         case VK_TAB:
             m_hexSelCol++;
@@ -515,15 +609,15 @@ void MemoryViewer::OnKeyDown(WPARAM key) {
                     m_hexSelLine = m_hexLines - 1;
                 }
             }
-            m_hexNibble = 0;
+            ResetPendingHexNibble();
             break;
         case VK_HOME:
             m_hexSelCol = 0;
-            m_hexNibble = 0;
+            ResetPendingHexNibble();
             break;
         case VK_END:
             m_hexSelCol = m_hexCols - 1;
-            m_hexNibble = 0;
+            ResetPendingHexNibble();
             break;
         default:
             // Let other keys fall through to normal processing
@@ -834,7 +928,7 @@ void MemoryViewer::RenderHex(Gdiplus::Graphics* g, RECT& rc) {
                     m_hexSelLine = line;
                     m_hexSelCol = clickedCol;
                     m_hexEditing = true;
-                    m_hexNibble = 0;
+                    ResetPendingHexNibble();
                     m_addrBarFocus = false;
                     m_ui.focusId = -1;
                 }
@@ -877,6 +971,13 @@ void MemoryViewer::RenderHex(Gdiplus::Graphics* g, RECT& rc) {
     if (scrollLine != oldScroll) {
         m_hexAddr = m_hexScrollBase + (uintptr_t)scrollLine * bytesPerLine;
     }
+
+    char historyHint[192];
+    snprintf(historyHint, sizeof(historyHint), "%s  [%zu undo, %zu redo]",
+             m_historyStatus, m_history.UndoCount(), m_history.RedoCount());
+    RECT hintRc = { rc.left + 2, rc.bottom - lineH - 1, contentRight, rc.bottom - 1 };
+    UI::FillRect(g, hintRc, Theme::BG_TITLE());
+    UI::DrawText(g, hintRc.left + 2, hintRc.top + 1, historyHint, Theme::CLR_DIM());
 }
 
 void MemoryViewer::RenderPatchPopup(Gdiplus::Graphics* g, RECT& rc) {
