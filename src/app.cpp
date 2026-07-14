@@ -3,6 +3,7 @@
 #include "memory_viewer.h"
 #include "access_hits_window.h"
 #include "value_utils.h"
+#include "parse_utils.h"
 #include "scan_range_utils.h"
 #include <cstdio>
 #include <cstring>
@@ -273,6 +274,10 @@ void App::OnPaint(Gdiplus::Graphics* g) {
     // Settings modal overlay
     if (m_showSettings) {
         RenderSettings();
+    }
+
+    if (m_showAddressEdit) {
+        RenderAddressEditDialog();
     }
 
     // Debugger overlays
@@ -866,6 +871,7 @@ void App::RenderAddressTable() {
     int rowH = std::max(20, UI::g_fontSize + 8);
     int yStart = hy + 20;
     auto& entries = m_table.Entries();
+    if (m_showAddressEdit) return;
     int visibleRows = std::max<int>(0, (rc.bottom - yStart) / rowH);
     int maxScroll = std::max(0, (int)entries.size() - visibleRows);
     m_table.ClampScroll(maxScroll);
@@ -955,6 +961,10 @@ void App::RenderAddressTable() {
         if (m_ui.PtInRect(rowRc) && m_ui.mousePressed) {
             m_table.SetSelected(idx);
         }
+        if (m_ui.PtInRect(rowRc) && m_ui.mouseDoubleClicked) {
+            m_table.SetSelected(idx);
+            BeginAddressEntryEdit(idx);
+        }
         if (m_ui.PtInRect(rowRc) && m_ui.mouseRightPressed) {
             m_table.SetSelected(idx);
             ShowTableContextMenu(m_ui.mouse.x, m_ui.mouse.y, idx);
@@ -964,6 +974,186 @@ void App::RenderAddressTable() {
     if (entries.empty()) {
         UI::DrawText(m_ui.g, 8, yStart + 5, "Address table is empty. Double-click a scan result, use Add, or right-click a result for more actions.", Theme::CLR_DIM());
     }
+}
+
+void App::RenderAddressEditDialog() {
+    const int w = m_ui.width, h = m_ui.height;
+    UI::FillRect(m_ui.g, {0, 0, w, h}, Gdiplus::Color(128, 0, 0, 0));
+    const int dlgW = std::min(620, std::max(360, w - 20));
+    const int dlgH = std::min(m_editIsPointerChain ? 310 : 260, std::max(230, h - 20));
+    RECT dlg = {w / 2 - dlgW / 2, h / 2 - dlgH / 2,
+                w / 2 + dlgW / 2, h / 2 + dlgH / 2};
+    UI::FillRect(m_ui.g, dlg, Theme::BG_PANEL());
+    UI::DrawNeonBorder(m_ui.g, dlg.left, dlg.top, dlgW - 1, dlgH - 1, Theme::NEON());
+    UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 8, "Edit Address Entry", Theme::CLR_TEXT(), UI::g_fontBold);
+
+    const int left = dlg.left + 10;
+    const int fieldLeft = dlg.left + 104;
+    const int fieldRight = dlg.right - 10;
+    int y = dlg.top + 36;
+    UI::DrawText(m_ui.g, left, y + 3, m_editIsPointerChain ? "Base:" : "Address:", Theme::CLR_TEXT());
+    UI::TextInput(m_ui, 6200, {fieldLeft, y, fieldRight, y + 22}, m_editAddressBuf, sizeof(m_editAddressBuf));
+    y += 28;
+    if (m_editIsPointerChain) {
+        UI::DrawText(m_ui.g, left, y + 3, "Offsets:", Theme::CLR_TEXT());
+        UI::TextInput(m_ui, 6201, {fieldLeft, y, fieldRight, y + 22}, m_editOffsetsBuf, sizeof(m_editOffsetsBuf));
+        y += 28;
+    }
+    UI::DrawText(m_ui.g, left, y + 3, "Description:", Theme::CLR_TEXT());
+    UI::TextInput(m_ui, 6202, {fieldLeft, y, fieldRight, y + 22}, m_editDescBuf, sizeof(m_editDescBuf));
+    y += 28;
+    UI::DrawText(m_ui.g, left, y + 3, "Type:", Theme::CLR_TEXT());
+    const char* typeNames[] = {"Byte", "2 Bytes", "4 Bytes", "8 Bytes", "Float", "Double", "String", "AOB"};
+    UI::ComboBox(m_ui, 6203, {fieldLeft, y, fieldLeft + 130, y + 22}, typeNames, 8, &m_editTypeIdx);
+    y += 28;
+    UI::DrawText(m_ui.g, left, y + 3, "Value:", Theme::CLR_TEXT());
+    UI::TextInput(m_ui, 6204, {fieldLeft, y, fieldRight, y + 22}, m_editValueBuf, sizeof(m_editValueBuf));
+    y += 28;
+    UI::Checkbox(m_ui, 6205, {fieldLeft, y, fieldRight, y + 22}, "Frozen", &m_editFrozen);
+
+    if (m_editError[0]) {
+        UI::DrawText(m_ui.g, left, dlg.bottom - 56, m_editError, Theme::CLR_RED(), UI::g_fontSmall);
+    }
+    const int btnY = dlg.bottom - 30;
+    if (UI::Button(m_ui, 6206, {dlg.right - 190, btnY, dlg.right - 100, btnY + 22}, "Apply")) {
+        ApplyAddressEntryEdit();
+    }
+    if (UI::Button(m_ui, 6207, {dlg.right - 90, btnY, dlg.right - 10, btnY + 22}, "Cancel")) {
+        m_showAddressEdit = false;
+        m_editError[0] = '\0';
+        m_table.SetEditingEntry(-1);
+        m_ui.focusId = -1;
+    }
+}
+
+void App::BeginAddressEntryEdit(size_t entryIdx) {
+    auto& entries = m_table.Entries();
+    if (entryIdx >= entries.size()) return;
+    const AddressEntry& e = entries[entryIdx];
+    m_editEntryIdx = entryIdx;
+    m_editIsPointerChain = e.isPointerChain;
+    m_editTypeIdx = (int)e.type;
+    m_editFrozen = e.frozen;
+    if (e.isPointerChain) {
+        strncpy(m_editAddressBuf, e.pointerBase, sizeof(m_editAddressBuf) - 1);
+        m_editAddressBuf[sizeof(m_editAddressBuf) - 1] = '\0';
+        m_editOffsetsBuf[0] = '\0';
+        for (size_t i = 0; i < e.pointerDepth; ++i) {
+            char part[40];
+            snprintf(part, sizeof(part), "%s%+llX", i ? ", " : "",
+                     (long long)e.pointerOffsets[i]);
+            strncat(m_editOffsetsBuf, part, sizeof(m_editOffsetsBuf) - strlen(m_editOffsetsBuf) - 1);
+        }
+    } else {
+        snprintf(m_editAddressBuf, sizeof(m_editAddressBuf), "0x%llX", (unsigned long long)e.address);
+        m_editOffsetsBuf[0] = '\0';
+    }
+    strncpy(m_editDescBuf, e.description, sizeof(m_editDescBuf) - 1);
+    m_editDescBuf[sizeof(m_editDescBuf) - 1] = '\0';
+    strncpy(m_editValueBuf, e.editValue, sizeof(m_editValueBuf) - 1);
+    m_editValueBuf[sizeof(m_editValueBuf) - 1] = '\0';
+    m_editError[0] = '\0';
+    m_ui.focusId = -1;
+    m_table.SetEditingEntry((int)entryIdx);
+    m_showAddressEdit = true;
+}
+
+bool App::ApplyAddressEntryEdit() {
+    auto& entries = m_table.Entries();
+    if (m_editEntryIdx >= entries.size()) {
+        strncpy(m_editError, "The selected entry no longer exists.", sizeof(m_editError) - 1);
+        return false;
+    }
+    if (!IsAddressExpressionSyntax(m_editAddressBuf)) {
+        strncpy(m_editError, "Enter a valid hex address or module+offset.", sizeof(m_editError) - 1);
+        return false;
+    }
+    if (m_editTypeIdx < 0 || m_editTypeIdx > (int)ValueType::AOB) {
+        strncpy(m_editError, "Select a valid value type.", sizeof(m_editError) - 1);
+        return false;
+    }
+    if (strlen(m_editDescBuf) >= sizeof(m_editDescBuf) ||
+        strlen(m_editValueBuf) >= sizeof(m_editValueBuf) ||
+        strlen(m_editAddressBuf) >= sizeof(m_editAddressBuf)) {
+        strncpy(m_editError, "One or more fields exceed the entry limits.", sizeof(m_editError) - 1);
+        return false;
+    }
+
+    std::vector<int64_t> offsets;
+    std::string offsetError;
+    if (m_editIsPointerChain && m_editAddressBuf[0] == '+') {
+        strncpy(m_editError, "Pointer base must include a module or hex address.", sizeof(m_editError) - 1);
+        return false;
+    }
+    if (m_editIsPointerChain && !ParseSignedHexOffsetList(
+            m_editOffsetsBuf, AddressEntry::kMaxPointerDepth, offsets, &offsetError)) {
+        strncpy(m_editError, offsetError.c_str(), sizeof(m_editError) - 1);
+        return false;
+    }
+
+    const ValueType type = (ValueType)m_editTypeIdx;
+    uint8_t valueBytes[8] = {};
+    if (type <= ValueType::Float64) {
+        if (!ParseValueToBytes(type, m_editValueBuf, valueBytes, ValueTypeSize(type), false)) {
+            strncpy(m_editError, "Enter a valid value for the selected type.", sizeof(m_editError) - 1);
+            return false;
+        }
+    } else if (type == ValueType::AOB && !Scanner::ParseAOB(m_editValueBuf).valid) {
+        strncpy(m_editError, "Enter a valid AOB value.", sizeof(m_editError) - 1);
+        return false;
+    }
+
+    uintptr_t targetAddress = m_process.ParseAddressString(m_editAddressBuf);
+    if (!m_editIsPointerChain && targetAddress == 0) {
+        strncpy(m_editError, "Address could not be resolved.", sizeof(m_editError) - 1);
+        return false;
+    }
+
+    AddressEntry updated = entries[m_editEntryIdx];
+    updated.type = type;
+    updated.frozen = m_editFrozen;
+    strncpy(updated.description, m_editDescBuf, sizeof(updated.description) - 1);
+    strncpy(updated.editValue, m_editValueBuf, sizeof(updated.editValue) - 1);
+    updated.description[sizeof(updated.description) - 1] = '\0';
+    updated.editValue[sizeof(updated.editValue) - 1] = '\0';
+    updated.isEditing = false;
+    if (m_editIsPointerChain) {
+        updated.isPointerChain = true;
+        updated.pointerDepth = (uint8_t)offsets.size();
+        strncpy(updated.pointerBase, m_editAddressBuf, sizeof(updated.pointerBase) - 1);
+        updated.pointerBase[sizeof(updated.pointerBase) - 1] = '\0';
+        memset(updated.pointerOffsets, 0, sizeof(updated.pointerOffsets));
+        memcpy(updated.pointerOffsets, offsets.data(), offsets.size() * sizeof(offsets[0]));
+    } else {
+        updated.isPointerChain = false;
+        updated.pointerBase[0] = '\0';
+        updated.pointerDepth = 0;
+        updated.address = targetAddress;
+        memset(updated.pointerOffsets, 0, sizeof(updated.pointerOffsets));
+    }
+    if (updated.frozen) {
+        strncpy(updated.frozenValue, updated.editValue, sizeof(updated.frozenValue) - 1);
+        updated.frozenValue[sizeof(updated.frozenValue) - 1] = '\0';
+    } else {
+        updated.frozenValue[0] = '\0';
+    }
+
+    if (m_process.IsOpen()) {
+        uintptr_t writeAddress = targetAddress;
+        if (updated.isPointerChain && !m_table.ResolveEffectiveAddress(m_process, updated, writeAddress)) {
+            strncpy(m_editError, "Pointer chain could not be resolved.", sizeof(m_editError) - 1);
+            return false;
+        }
+        if (!::WriteValueString(m_process, writeAddress, updated.type, updated.editValue)) {
+            strncpy(m_editError, "Value write failed; entry was not changed.", sizeof(m_editError) - 1);
+            return false;
+        }
+    }
+    entries[m_editEntryIdx] = updated;
+    m_table.SetEditingEntry(-1);
+    m_ui.focusId = -1;
+    m_showAddressEdit = false;
+    return true;
 }
 
 // ============================================================
@@ -2031,7 +2221,15 @@ void App::OnKeyDown(WPARAM key) {
     m_ui.keyCtrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     m_ui.keyShift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
-    // Escape defocuses the active text input
+    // Escape always discards the address editor. Other text inputs retain the
+    // existing one-press defocus behavior.
+    if (key == VK_ESCAPE && m_showAddressEdit) {
+        m_showAddressEdit = false;
+        m_editError[0] = '\0';
+        m_table.SetEditingEntry(-1);
+        m_ui.focusId = -1;
+        return;
+    }
     if (key == VK_ESCAPE && m_ui.focusId != -1) {
         m_ui.focusId = -1;
         return;

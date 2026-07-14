@@ -139,6 +139,19 @@ private:
     Settings m_settings;
     bool m_showSettings = false;
 
+    // Address-table edit dialog. These are owned by App because combo boxes
+    // complete through a deferred popup after the paint callback returns.
+    bool m_showAddressEdit = false;
+    size_t m_editEntryIdx = 0;
+    bool m_editIsPointerChain = false;
+    char m_editAddressBuf[128] = {};
+    char m_editOffsetsBuf[512] = {};
+    char m_editDescBuf[128] = {};
+    char m_editValueBuf[64] = {};
+    char m_editError[192] = {};
+    int m_editTypeIdx = 2;
+    bool m_editFrozen = false;
+
     // Debugger
     Debugger m_debugger;
     bool m_showBreakpoints = false;
@@ -176,6 +189,7 @@ private:
     void RenderAddDialog();
     void RenderPointerScanDialog();
     void RenderSettings();
+    void RenderAddressEditDialog();
     void RenderBreakpoints();
 
     void DoNewScan();
@@ -190,4 +204,6 @@ private:
 
     void ShowResultContextMenu(int x, int y, uintptr_t addr);
     void ShowTableContextMenu(int x, int y, size_t entryIdx);
+    void BeginAddressEntryEdit(size_t entryIdx);
+    bool ApplyAddressEntryEdit();
 };
