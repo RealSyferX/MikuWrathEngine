@@ -107,6 +107,18 @@ void UI::DrawSeparator(Gdiplus::Graphics* g, int y, int x1, int x2) {
     g->DrawLine(&pen, x1, y, x2, y);
 }
 
+void UI::DrawSectionHeader(Gdiplus::Graphics* g, const RECT& rc, const char* title,
+                           const char* detail) {
+    FillRect(g, rc, Theme::BG_TITLE());
+    DrawText(g, rc.left + Theme::PAD, rc.top + 3, title, Theme::CLR_TEXT(), g_fontBold);
+    if (detail && detail[0]) {
+        int titleW = 0;
+        MeasureText(g, title, g_fontBold, &titleW, nullptr);
+        DrawText(g, rc.left + Theme::PAD + titleW + 10, rc.top + 3, detail, Theme::CLR_DIM(), g_fontSmall);
+    }
+    DrawSeparator(g, rc.bottom - 1, rc.left, rc.right);
+}
+
 void UI::DrawText(Gdiplus::Graphics* g, int x, int y, const char* text,
                   const Gdiplus::Color& color, const Gdiplus::Font* font) {
     if (!g || !text || !text[0]) return;

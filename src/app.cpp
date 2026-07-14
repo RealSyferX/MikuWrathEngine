@@ -94,12 +94,11 @@ void App::ComputeLayout(int w, int h) {
     int y = 0;
     m_layout.titleBar = { 0, y, w, y + Theme::TITLE_H + fontAdj }; y += Theme::TITLE_H + fontAdj;
     m_layout.menuBar = { 0, y, w, y + Theme::MENU_H + fontAdj }; y += Theme::MENU_H + fontAdj;
-    m_layout.processBar = { 0, y, w, y + 28 + fontAdj * 2 }; y += 28 + fontAdj * 2;
+    m_layout.processBar = { 0, y, w, y + 42 + fontAdj * 2 }; y += 42 + fontAdj * 2;
 
-    // Scope details occupy a third row; custom ranges also show validation
-    // feedback beneath their fields.
-    int scanH = m_scanScope == 2 ? 106 : (m_scanScope == 1 || w < 700 ? 80 : 52);
-    if (w < 700 && m_scanScope == 2) scanH = 132;
+    // The scan area reserves an explicit status/detail line so scope feedback
+    // never competes with inputs or action buttons.
+    int scanH = m_scanScope == 2 ? 126 : ((m_scanScope == 1 || w < 700) ? 126 : 100);
     scanH += fontAdj * 4;
     m_layout.scanPanel = { 0, y, w, y + scanH }; y += scanH;
 
@@ -110,7 +109,7 @@ void App::ComputeLayout(int w, int h) {
     int remain = h - y;
     int minPanel = 60;
     if (remain < minPanel * 2) remain = minPanel * 2;
-    int resultsH = remain / 2;
+    int resultsH = std::max(minPanel, remain * 42 / 100);
     m_layout.resultsPanel = { 0, y, w, y + resultsH }; y += resultsH;
     m_layout.tablePanel = { 0, y, w, std::max(y + minPanel, h) };
 }
@@ -242,8 +241,7 @@ void App::OnPaint(Gdiplus::Graphics* g) {
     // Background
     UI::FillRect(g, {0, 0, w, h}, Theme::BG_MAIN());
 
-    // Neon border around entire window
-    UI::DrawNeonBorder(g, 0, 0, w - 1, h - 1, Theme::NEON());
+    UI::DrawRect(g, {0, 0, w, h}, Theme::BORDER());
 
     // Render overlays or main content
     if (m_showProcessPicker) {
@@ -299,7 +297,8 @@ void App::RenderTitleBar() {
     auto& rc = m_layout.titleBar;
     UI::FillRect(m_ui.g, rc, Theme::BG_TITLE());
 
-    UI::DrawText(m_ui.g, 8, 7, "MikuWrathEngine", Theme::CLR_DIM());
+    UI::DrawText(m_ui.g, 8, 7, "MikuWrathEngine", Theme::CLR_TEXT(), UI::g_fontBold);
+    UI::DrawText(m_ui.g, 124, 8, "memory workspace", Theme::CLR_DIM(), UI::g_fontSmall);
 
     int btnW = 36, btnH = 24;
     int x = rc.right - btnW * 4;
@@ -393,11 +392,24 @@ void App::RenderProcessBar() {
     auto& rc = m_layout.processBar;
     UI::FillRect(m_ui.g, rc, Theme::BG_MAIN());
 
-    int y = rc.top + 4;
+    UI::DrawSectionHeader(m_ui.g, {rc.left, rc.top, rc.right, rc.top + 20}, "TARGET");
+    int y = rc.top + 24;
+
+    int btnW = 90, btnH = 22;
+    int btnCount = m_process.IsOpen() ? 4 : 3;
+    int totalBtnW = btnW * btnCount + 4 * (btnCount - 1);
+    // Keep a predictable information column on the left, even at the minimum
+    // window width, by compacting actions before content can overlap them.
+    if (totalBtnW > rc.right - 200) {
+        btnW = std::max(56, (int)(rc.right - 200 - 4 * (btnCount - 1)) / btnCount);
+        totalBtnW = btnW * btnCount + 4 * (btnCount - 1);
+    }
+    int bx = rc.right - totalBtnW - 8;
 
     if (m_process.IsOpen()) {
         char info[256];
-        snprintf(info, sizeof(info), "[*] %s (PID: %lu) [%s]",
+        const int maxNameChars = std::max(8, (bx - 112) / std::max(5, UI::g_fontSize / 2));
+        snprintf(info, sizeof(info), "%.*s  |  PID %lu  |  %s", maxNameChars,
             m_process.GetName().c_str(), m_process.GetPid(),
             m_process.Is64Bit() ? "x64" : "x86");
         UI::DrawText(m_ui.g, 8, y, info, Theme::CLR_GREEN());
@@ -409,24 +421,9 @@ void App::RenderProcessBar() {
                 Theme::CLR_YELLOW());
         }
 
-        std::string path = m_process.GetProcessPath();
-        if (!path.empty()) {
-            UI::DrawText(m_ui.g, 8, y + 13, path.c_str(), Theme::CLR_DIM());
-        }
     } else {
-        UI::DrawText(m_ui.g, 8, y, "[ ] No process selected", Theme::CLR_RED());
+        UI::DrawText(m_ui.g, 8, y, "No target attached. Select a process to enable scanning and writes.", Theme::CLR_DIM());
     }
-
-    int btnW = 90, btnH = 22;
-    int btnCount = m_process.IsOpen() ? 4 : 3;
-    int totalBtnW = btnW * btnCount + 4 * (btnCount - 1);
-    // When the window is narrow, shrink the buttons so they always fit
-    // alongside the process info text (leave at least 200px on the left).
-    if (totalBtnW > rc.right - 200) {
-        btnW = std::max(56, (int)(rc.right - 200 - 4 * (btnCount - 1)) / btnCount);
-        totalBtnW = btnW * btnCount + 4 * (btnCount - 1);
-    }
-    int bx = rc.right - totalBtnW - 8;
 
     if (UI::Button(m_ui, 10, {bx, y, bx+btnW, y+btnH}, "Open Process")) {
         m_processList = m_process.EnumerateProcesses();
@@ -467,12 +464,14 @@ void App::RenderScanPanel() {
     UI::FillRect(m_ui.g, rc, Theme::BG_MAIN());
 
     int w = m_ui.width;
-    int y1 = rc.top + 4;    // row 1
-    int y2 = rc.top + 30;   // row 2
+    UI::DrawSectionHeader(m_ui.g, {rc.left, rc.top, rc.right, rc.top + 20}, "SCAN", "configure a search, then refine results");
+    int y1 = rc.top + 24;
+    int y2 = rc.top + 50;
     bool canScan = m_process.IsOpen() && !m_scanner.IsScanning();
     bool isFirst = m_scanner.IsFirstScan();
 
-    // ---- Result count (always visible, right-aligned on row 1) ----
+    // Result count is right-aligned in the scan controls row, keeping the
+    // status line below free for scope and validation feedback.
     size_t count = m_scanner.GetResultCount();
     char countStr[64];
     if (m_scanner.IsScanning()) {
@@ -493,7 +492,7 @@ void App::RenderScanPanel() {
     // Right boundary for row 1 controls (leave room for the result count)
     int row1Right = countX - 8;
 
-    // ---- Row 1: Type, ScanType, Hex, Writable, Region ----
+    // ---- Row 1: Type, scan condition, format and scope ----
     const char* typeNames[] = {"Byte","2 Bytes","4 Bytes","8 Bytes","Float","Double","String","AOB"};
     UI::DrawText(m_ui.g, 8, y1+3, "Type:", Theme::CLR_TEXT());
     UI::ComboBox(m_ui, 20, {48, y1, 148, y1+22}, typeNames, 8, &m_typeIdx);
@@ -544,11 +543,11 @@ void App::RenderScanPanel() {
         UI::DrawText(m_ui.g, cx, y1+3, "Scope:", Theme::CLR_TEXT());
         UI::ComboBox(m_ui, 28, {cx + 45, y1, cx + 190, y1+22}, scopeItems, 3, &m_scanScope);
     } else {
-        UI::DrawText(m_ui.g, 8, rc.top + 56 + 3, "Scope:", Theme::CLR_TEXT());
-        UI::ComboBox(m_ui, 28, {53, rc.top + 56, 198, rc.top + 78}, scopeItems, 3, &m_scanScope);
+        UI::DrawText(m_ui.g, 8, rc.top + 76 + 3, "Scope:", Theme::CLR_TEXT());
+        UI::ComboBox(m_ui, 28, {53, rc.top + 76, 198, rc.top + 98}, scopeItems, 3, &m_scanScope);
     }
 
-    // ---- Row 2: Value input, Scan/Stop button, Reset ----
+    // ---- Row 2: Value input, action and reset ----
     bool unknownInit = (isFirst && m_scanTypeIdx == 4);
     bool isBetween = (isFirst ? m_scanTypeIdx == 3 : m_nextScanTypeIdx == 3);
     bool needValue = !unknownInit && !(isFirst ? false : m_nextScanTypeIdx >= 4);
@@ -598,7 +597,7 @@ void App::RenderScanPanel() {
         RECT btnRc = {scanBtnX, y2, scanBtnX+scanBtnW, y2+22};
         UI::FillRect(m_ui.g, btnRc, Gdiplus::Color(180, 30, 30));
         UI::DrawRect(m_ui.g, btnRc, Gdiplus::Color(220, 50, 50));
-        UI::DrawText(m_ui.g, scanBtnX+30, y2+3, "Stop", Theme::CLR_TEXT());
+        UI::DrawText(m_ui.g, scanBtnX+26, y2+3, "Cancel", Theme::CLR_TEXT());
         if (m_ui.PtInRect(btnRc) && m_ui.mousePressed) {
             m_scanner.RequestCancel();
         }
@@ -624,8 +623,8 @@ void App::RenderScanPanel() {
         }
     }
 
-    // ---- Row 3/4: scope details ----
-    int y3 = rc.top + 56;
+    // ---- Scope details and status line ----
+    int y3 = rc.top + 76;
     int scopeDetailY = scopeOnDetailRow ? y3 + 26 : y3;
     if (m_scanScope == 1) {
         UI::DrawText(m_ui.g, 8, scopeDetailY+3, "Module:", Theme::CLR_TEXT());
@@ -646,12 +645,26 @@ void App::RenderScanPanel() {
         UI::DrawText(m_ui.g, endLeft - 30, scopeDetailY+3, "End:", Theme::CLR_TEXT());
         UI::TextInput(m_ui, 30, {endLeft, scopeDetailY, w - 8, scopeDetailY+22},
                       m_scanRangeEndBuf, sizeof(m_scanRangeEndBuf));
-        const char* message = m_scanRangeError.empty()
-            ? "End is exclusive. Addresses support module+offset."
-            : m_scanRangeError.c_str();
-        UI::DrawText(m_ui.g, 8, scopeDetailY + 28, message,
-                     m_scanRangeError.empty() ? Theme::CLR_DIM() : Theme::CLR_RED());
     }
+
+    int statusY = rc.bottom - std::max(18, UI::g_fontSize + 7);
+    const char* status = nullptr;
+    Gdiplus::Color statusColor = Theme::CLR_DIM();
+    if (!m_scanRangeError.empty()) {
+        status = m_scanRangeError.c_str();
+        statusColor = Theme::CLR_RED();
+    } else if (m_scanner.IsScanning()) {
+        status = "Scan active. Results update when the operation completes.";
+        statusColor = Theme::CLR_YELLOW();
+    } else if (m_scanScope == 2) {
+        status = "Custom range: end is exclusive; addresses accept module+offset expressions.";
+    } else if (m_scanScope == 1) {
+        status = "Scope: selected module only.";
+    } else {
+        status = m_process.IsOpen() ? "Scope: all readable memory." : "Attach a target to start a scan.";
+    }
+    UI::FillRect(m_ui.g, {rc.left, statusY - 2, rc.right, rc.bottom}, Theme::BG_PANEL());
+    UI::DrawText(m_ui.g, 8, statusY, status, statusColor, UI::g_fontSmall);
 }
 
 // ============================================================
@@ -661,8 +674,13 @@ void App::RenderResults() {
     auto& rc = m_layout.resultsPanel;
     UI::FillRect(m_ui.g, rc, Theme::BG_PANEL());
 
+    char resultDetail[96];
+    std::snprintf(resultDetail, sizeof(resultDetail), "%zu candidate%s", m_scanner.GetResultCount(),
+                  m_scanner.GetResultCount() == 1 ? "" : "s");
+    UI::DrawSectionHeader(m_ui.g, {rc.left, rc.top, rc.right, rc.top + 20}, "SCAN RESULTS", resultDetail);
+
     if (m_scanner.IsScanning()) {
-        UI::DrawText(m_ui.g, 8, rc.top + 4, "Scanning in progress...", Theme::CLR_DIM());
+        UI::DrawText(m_ui.g, 8, rc.top + 28, "Searching target memory. Cancel is available in the scan panel.", Theme::CLR_DIM());
         return;
     }
 
@@ -676,21 +694,25 @@ void App::RenderResults() {
 
     size_t displayCount = std::min(m_results.size(), (size_t)100000);
     if (displayCount == 0) {
-        UI::DrawText(m_ui.g, 8, rc.top + 4, "No results. Run a scan to find addresses.", Theme::CLR_DIM());
+        const char* message = m_scanner.IsFirstScan()
+            ? "No scan results yet. Enter a value or choose Unknown Initial Value, then start a scan."
+            : "No addresses match the current refinement. Reset the scan to begin again.";
+        UI::DrawText(m_ui.g, 8, rc.top + 30, message, Theme::CLR_DIM());
         return;
     }
 
     // Column headers — value column position is proportional to panel width
     int colAddr = 4;
     int colVal = std::min(180, std::max(80, (int)(rc.right - rc.left) / 3));
-    UI::FillRect(m_ui.g, {rc.left, rc.top, rc.right, rc.top + 18}, Theme::BG_CONTROL());
-    UI::DrawText(m_ui.g, rc.left + colAddr, rc.top + 2, "Address", Theme::CLR_DIM());
-    UI::DrawText(m_ui.g, rc.left + colVal, rc.top + 2, "Value", Theme::CLR_DIM());
-    UI::DrawSeparator(m_ui.g, rc.top + 18, rc.left, rc.right);
+    int headerY = rc.top + 22;
+    UI::FillRect(m_ui.g, {rc.left, headerY, rc.right, headerY + 18}, Theme::BG_CONTROL());
+    UI::DrawText(m_ui.g, rc.left + colAddr, headerY + 2, "ADDRESS", Theme::CLR_DIM(), UI::g_fontSmall);
+    UI::DrawText(m_ui.g, rc.left + colVal, headerY + 2, "CURRENT VALUE", Theme::CLR_DIM(), UI::g_fontSmall);
+    UI::DrawSeparator(m_ui.g, headerY + 18, rc.left, rc.right);
 
     // Rows
     int rowH = std::max(16, UI::g_fontSize + 7);
-    int yStart = rc.top + 20;
+    int yStart = headerY + 20;
     int visibleRows = std::max<int>(0, (rc.bottom - yStart) / rowH);
 
     // Adjust scroll
@@ -777,41 +799,46 @@ void App::RenderAddressTable() {
     auto& rc = m_layout.tablePanel;
     UI::FillRect(m_ui.g, rc, Theme::BG_PANEL());
 
+    char tableDetail[96];
+    std::snprintf(tableDetail, sizeof(tableDetail), "%zu entr%s", m_table.Count(),
+                  m_table.Count() == 1 ? "y" : "ies");
+    UI::DrawSectionHeader(m_ui.g, {rc.left, rc.top, rc.right, rc.top + 20}, "ADDRESS TABLE", tableDetail);
+
     // Toolbar
-    int ty = rc.top + 3;
-    if (UI::Button(m_ui, 30, {4, ty, 70, ty+20}, "Add")) {
+    int ty = rc.top + 24;
+    if (UI::Button(m_ui, 30, {4, ty, 66, ty+20}, "Add")) {
         m_addPointerChain = false;
         m_addDialogError[0] = '\0';
         m_showAddDialog = true;
     }
-    if (UI::Button(m_ui, 34, {78, ty, 176, ty+20}, "Add Pointer")) {
+    if (UI::Button(m_ui, 34, {72, ty, 164, ty+20}, "Pointer +")) {
         m_addPointerChain = true;
         m_addDialogError[0] = '\0';
         m_showAddDialog = true;
     }
-    if (UI::Button(m_ui, 35, {184, ty, 282, ty+20}, "Pointer Scan")) {
+    if (UI::Button(m_ui, 35, {170, ty, 262, ty+20}, "Ptr Scan")) {
         m_pointerScanError[0] = '\0';
         m_pointerSelectedResult = -1;
         m_pointerResultsScroll = 0;
         m_showPointerScan = true;
     }
-    if (UI::Button(m_ui, 31, {290, ty, 356, ty+20}, "Clear All")) {
+    if (UI::Button(m_ui, 31, {268, ty, 334, ty+20}, "Clear")) {
         ClearAddressTableValueFocus();
         m_table.Clear();
     }
-    if (UI::Button(m_ui, 32, {364, ty, 412, ty+20}, "Save")) {
+    if (UI::Button(m_ui, 32, {340, ty, 388, ty+20}, "Save")) {
         m_pendingSaveTable = true;
     }
-    if (UI::Button(m_ui, 33, {420, ty, 468, ty+20}, "Load")) {
+    if (UI::Button(m_ui, 33, {394, ty, 442, ty+20}, "Load")) {
         m_pendingLoadTable = true;
     }
 
     if (m_table.HasFreezeError()) {
         // A freeze write failed this pass (closed process, unparseable value,
         // or an unmapped/no-access address). Surface it instead of the hint.
-        UI::DrawText(m_ui.g, 270, ty+2, m_table.LastFreezeError(), Theme::CLR_RED());
+        UI::DrawText(m_ui.g, 450, ty+2, m_table.LastFreezeError(), Theme::CLR_RED(), UI::g_fontSmall);
     } else {
-        UI::DrawText(m_ui.g, 270, ty+2, "Right-click row for options", Theme::CLR_DIM());
+        UI::DrawText(m_ui.g, 450, ty+2, "Right-click a row for tools and copy actions", Theme::CLR_DIM(), UI::g_fontSmall);
     }
 
     UI::DrawSeparator(m_ui.g, ty + 22, rc.left, rc.right);
@@ -829,11 +856,11 @@ void App::RenderAddressTable() {
     int colVal = std::max(colType + 40, availW * 3 / 4);
     if (colVal > availW - 30) colVal = availW - 30; // keep value column usable
     UI::FillRect(m_ui.g, {rc.left, hy, rc.right, hy + 18}, Theme::BG_CONTROL());
-    UI::DrawText(m_ui.g, rc.left + colFz, hy + 2, "Fz", Theme::CLR_DIM());
-    UI::DrawText(m_ui.g, rc.left + colDesc, hy + 2, "Description", Theme::CLR_DIM());
-    UI::DrawText(m_ui.g, rc.left + colAddr, hy + 2, "Address", Theme::CLR_DIM());
-    UI::DrawText(m_ui.g, rc.left + colType, hy + 2, "Type", Theme::CLR_DIM());
-    UI::DrawText(m_ui.g, rc.left + colVal, hy + 2, "Value", Theme::CLR_DIM());
+    UI::DrawText(m_ui.g, rc.left + colFz, hy + 2, "HOLD", Theme::CLR_DIM(), UI::g_fontSmall);
+    UI::DrawText(m_ui.g, rc.left + colDesc, hy + 2, "DESCRIPTION", Theme::CLR_DIM(), UI::g_fontSmall);
+    UI::DrawText(m_ui.g, rc.left + colAddr, hy + 2, "ADDRESS / CHAIN", Theme::CLR_DIM(), UI::g_fontSmall);
+    UI::DrawText(m_ui.g, rc.left + colType, hy + 2, "TYPE", Theme::CLR_DIM(), UI::g_fontSmall);
+    UI::DrawText(m_ui.g, rc.left + colVal, hy + 2, "VALUE", Theme::CLR_DIM(), UI::g_fontSmall);
 
     // Rows
     int rowH = std::max(20, UI::g_fontSize + 8);
@@ -862,6 +889,7 @@ void App::RenderAddressTable() {
 
         Gdiplus::Color rowBg = sel ? Theme::BG_SELECTED() : (i % 2 ? Theme::BG_MAIN() : Theme::BG_PANEL());
         UI::FillRect(m_ui.g, {rc.left, y, rc.right, y + rowH}, rowBg);
+        if (sel) UI::FillRect(m_ui.g, {rc.left, y, rc.left + 3, y + rowH}, Theme::ACCENT_LIGHT());
 
         // Freeze checkbox
         bool wasFrozen = e.frozen;
@@ -882,9 +910,9 @@ void App::RenderAddressTable() {
         uintptr_t effectiveAddress = 0;
         if (e.isPointerChain) {
             if (m_table.ResolveEffectiveAddress(m_process, e, effectiveAddress))
-                snprintf(addrStr, sizeof(addrStr), "PTR -> 0x%016llX", (unsigned long long)effectiveAddress);
+                snprintf(addrStr, sizeof(addrStr), "CHAIN -> 0x%016llX", (unsigned long long)effectiveAddress);
             else
-                snprintf(addrStr, sizeof(addrStr), "PTR -> unresolved");
+                snprintf(addrStr, sizeof(addrStr), "CHAIN -> unresolved");
         } else {
             snprintf(addrStr, sizeof(addrStr), "0x%016llX", (unsigned long long)e.address);
         }
@@ -924,6 +952,9 @@ void App::RenderAddressTable() {
 
         // Right-click context
         RECT rowRc = {rc.left, y, rc.right, y + rowH};
+        if (m_ui.PtInRect(rowRc) && m_ui.mousePressed) {
+            m_table.SetSelected(idx);
+        }
         if (m_ui.PtInRect(rowRc) && m_ui.mouseRightPressed) {
             m_table.SetSelected(idx);
             ShowTableContextMenu(m_ui.mouse.x, m_ui.mouse.y, idx);
@@ -931,7 +962,7 @@ void App::RenderAddressTable() {
     }
 
     if (entries.empty()) {
-        UI::DrawText(m_ui.g, 8, yStart + 4, "No entries. Right-click scan results or double-click to add.", Theme::CLR_DIM());
+        UI::DrawText(m_ui.g, 8, yStart + 5, "Address table is empty. Double-click a scan result, use Add, or right-click a result for more actions.", Theme::CLR_DIM());
     }
 }
 

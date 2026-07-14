@@ -6,39 +6,39 @@
 #pragma comment(lib, "gdiplus.lib")
 
 // ============================================================
-// VS Blue Dark Theme + Neon Glow
+// Compact dark workspace theme
 // ============================================================
 namespace Theme {
     using Gdiplus::Color;
 
     // Backgrounds
-    inline Color BG_MAIN()      { return Color(28, 28, 42); }       // #1C1C2A
-    inline Color BG_PANEL()     { return Color(34, 34, 48); }       // #222230
-    inline Color BG_CONTROL()   { return Color(42, 42, 58); }       // #2A2A3A
-    inline Color BG_HOVER()     { return Color(52, 52, 72); }       // #343448
-    inline Color BG_ACTIVE()    { return Color(62, 62, 88); }       // #3E3E58
-    inline Color BG_SELECTED()  { return Color(38, 64, 120); }      // #264078
-    inline Color BG_TITLE()     { return Color(22, 22, 36); }       // #161624
+    inline Color BG_MAIN()      { return Color(24, 27, 31); }       // #181B1F
+    inline Color BG_PANEL()     { return Color(31, 35, 40); }       // #1F2328
+    inline Color BG_CONTROL()   { return Color(40, 45, 51); }       // #282D33
+    inline Color BG_HOVER()     { return Color(50, 57, 65); }       // #323941
+    inline Color BG_ACTIVE()    { return Color(59, 68, 78); }       // #3B444E
+    inline Color BG_SELECTED()  { return Color(31, 73, 105); }      // #1F4969
+    inline Color BG_TITLE()     { return Color(20, 23, 27); }       // #14171B
 
     // Borders
-    inline Color BORDER()       { return Color(48, 48, 64); }       // #303040
-    inline Color BORDER_HOT()   { return Color(0, 122, 204); }     // #007ACC
+    inline Color BORDER()       { return Color(61, 68, 76); }       // #3D444C
+    inline Color BORDER_HOT()   { return Color(67, 151, 203); }     // #4397CB
 
     // Neon
-    inline Color NEON()         { return Color(0, 168, 255); }     // #00A8FF
+    inline Color NEON()         { return Color(67, 151, 203); }    // #4397CB
     inline Color NEON_GLOW(int a) { return Color(a, 0, 168, 255); }
 
     // Text (avoid TEXT macro conflict from windows.h)
-    inline Color CLR_TEXT()     { return Color(220, 220, 236); }
-    inline Color CLR_DIM()      { return Color(120, 120, 144); }
-    inline Color CLR_GREEN()    { return Color(78, 201, 176); }
-    inline Color CLR_RED()      { return Color(244, 71, 71); }
-    inline Color CLR_BLUE()     { return Color(86, 156, 214); }
-    inline Color CLR_YELLOW()   { return Color(220, 220, 120); }
+    inline Color CLR_TEXT()     { return Color(221, 226, 231); }
+    inline Color CLR_DIM()      { return Color(151, 160, 170); }
+    inline Color CLR_GREEN()    { return Color(100, 210, 164); }
+    inline Color CLR_RED()      { return Color(241, 104, 104); }
+    inline Color CLR_BLUE()     { return Color(105, 185, 235); }
+    inline Color CLR_YELLOW()   { return Color(232, 202, 113); }
 
     // Accent
-    inline Color ACCENT()       { return Color(0, 122, 204); }     // #007ACC
-    inline Color ACCENT_LIGHT() { return Color(0, 168, 255); }     // #00A8FF
+    inline Color ACCENT()       { return Color(45, 126, 177); }    // #2D7EB1
+    inline Color ACCENT_LIGHT() { return Color(91, 180, 231); }    // #5BB4E7
 
     // Sizes
     constexpr int TITLE_H = 30;
@@ -118,6 +118,8 @@ void MeasureText(Gdiplus::Graphics* g, const char* text,
                  const Gdiplus::Font* font, int* w, int* h);
 void DrawNeonBorder(Gdiplus::Graphics* g, int x, int y, int w, int h, const Gdiplus::Color& color);
 void DrawSeparator(Gdiplus::Graphics* g, int y, int x1, int x2);
+void DrawSectionHeader(Gdiplus::Graphics* g, const RECT& rc, const char* title,
+                       const char* detail = nullptr);
 
 // Widgets
 bool Button(UIContext& ctx, int id, const RECT& rc, const char* text);
