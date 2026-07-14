@@ -44,6 +44,17 @@ public:
     AddressTable& GetTable() { return m_table; }
 
 private:
+    // Keep dialog IDs outside the virtualized address-table ID range. These
+    // values are part of the immediate-mode focus identity, not row indexes.
+    static constexpr int kAddressEditAddressId = 12000;
+    static constexpr int kAddressEditOffsetsId = 12001;
+    static constexpr int kAddressEditDescriptionId = 12002;
+    static constexpr int kAddressEditTypeId = 12003;
+    static constexpr int kAddressEditValueId = 12004;
+    static constexpr int kAddressEditFrozenId = 12005;
+    static constexpr int kAddressEditApplyId = 12006;
+    static constexpr int kAddressEditCancelId = 12007;
+
     HWND m_hwnd = nullptr;
     bool m_pendingDrag = false;
     bool m_alwaysOnTop = true;

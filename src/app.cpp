@@ -992,33 +992,33 @@ void App::RenderAddressEditDialog() {
     const int fieldRight = dlg.right - 10;
     int y = dlg.top + 36;
     UI::DrawText(m_ui.g, left, y + 3, m_editIsPointerChain ? "Base:" : "Address:", Theme::CLR_TEXT());
-    UI::TextInput(m_ui, 6200, {fieldLeft, y, fieldRight, y + 22}, m_editAddressBuf, sizeof(m_editAddressBuf));
+    UI::TextInput(m_ui, kAddressEditAddressId, {fieldLeft, y, fieldRight, y + 22}, m_editAddressBuf, sizeof(m_editAddressBuf));
     y += 28;
     if (m_editIsPointerChain) {
         UI::DrawText(m_ui.g, left, y + 3, "Offsets:", Theme::CLR_TEXT());
-        UI::TextInput(m_ui, 6201, {fieldLeft, y, fieldRight, y + 22}, m_editOffsetsBuf, sizeof(m_editOffsetsBuf));
+        UI::TextInput(m_ui, kAddressEditOffsetsId, {fieldLeft, y, fieldRight, y + 22}, m_editOffsetsBuf, sizeof(m_editOffsetsBuf));
         y += 28;
     }
     UI::DrawText(m_ui.g, left, y + 3, "Description:", Theme::CLR_TEXT());
-    UI::TextInput(m_ui, 6202, {fieldLeft, y, fieldRight, y + 22}, m_editDescBuf, sizeof(m_editDescBuf));
+    UI::TextInput(m_ui, kAddressEditDescriptionId, {fieldLeft, y, fieldRight, y + 22}, m_editDescBuf, sizeof(m_editDescBuf));
     y += 28;
     UI::DrawText(m_ui.g, left, y + 3, "Type:", Theme::CLR_TEXT());
     const char* typeNames[] = {"Byte", "2 Bytes", "4 Bytes", "8 Bytes", "Float", "Double", "String", "AOB"};
-    UI::ComboBox(m_ui, 6203, {fieldLeft, y, fieldLeft + 130, y + 22}, typeNames, 8, &m_editTypeIdx);
+    UI::ComboBox(m_ui, kAddressEditTypeId, {fieldLeft, y, fieldLeft + 130, y + 22}, typeNames, 8, &m_editTypeIdx);
     y += 28;
     UI::DrawText(m_ui.g, left, y + 3, "Value:", Theme::CLR_TEXT());
-    UI::TextInput(m_ui, 6204, {fieldLeft, y, fieldRight, y + 22}, m_editValueBuf, sizeof(m_editValueBuf));
+    UI::TextInput(m_ui, kAddressEditValueId, {fieldLeft, y, fieldRight, y + 22}, m_editValueBuf, sizeof(m_editValueBuf));
     y += 28;
-    UI::Checkbox(m_ui, 6205, {fieldLeft, y, fieldRight, y + 22}, "Frozen", &m_editFrozen);
+    UI::Checkbox(m_ui, kAddressEditFrozenId, {fieldLeft, y, fieldRight, y + 22}, "Frozen", &m_editFrozen);
 
     if (m_editError[0]) {
         UI::DrawText(m_ui.g, left, dlg.bottom - 56, m_editError, Theme::CLR_RED(), UI::g_fontSmall);
     }
     const int btnY = dlg.bottom - 30;
-    if (UI::Button(m_ui, 6206, {dlg.right - 190, btnY, dlg.right - 100, btnY + 22}, "Apply")) {
+    if (UI::Button(m_ui, kAddressEditApplyId, {dlg.right - 190, btnY, dlg.right - 100, btnY + 22}, "Apply")) {
         ApplyAddressEntryEdit();
     }
-    if (UI::Button(m_ui, 6207, {dlg.right - 90, btnY, dlg.right - 10, btnY + 22}, "Cancel")) {
+    if (UI::Button(m_ui, kAddressEditCancelId, {dlg.right - 90, btnY, dlg.right - 10, btnY + 22}, "Cancel")) {
         m_showAddressEdit = false;
         m_editError[0] = '\0';
         m_table.SetEditingEntry(-1);
@@ -2249,10 +2249,11 @@ void App::OnTimer() {
 }
 
 void App::HandleHotkeys() {
-    // Don't fire hotkeys when a text input is focused (IDs < 9000 are text
-    // inputs; 9000+ are scrollbars/other non-text controls). This prevents
-    // Ctrl+F/R/S/etc. from hijacking typing.
-    if (m_ui.focusId != -1 && m_ui.focusId < 9000) {
+    // Don't fire hotkeys when a text input is focused. The editor uses a
+    // dedicated high ID namespace so it cannot collide with virtualized row
+    // IDs; keep it included here alongside the legacy text-input range.
+    const bool editorTextFocus = m_ui.focusId >= 12000 && m_ui.focusId < 12100;
+    if (m_ui.focusId != -1 && (m_ui.focusId < 9000 || editorTextFocus)) {
         // Allow Escape to defocus (handled in OnKeyDown, but keep this
         // branch explicit so future callers don't bypass it).
         if (m_ui.keyPressed && m_ui.keyCode == VK_ESCAPE) {

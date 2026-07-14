@@ -246,11 +246,28 @@ bool UI::TextInput(UIContext& ctx, int id, const RECT& rc, char* buf, int bufSiz
     bool focused = (ctx.focusId == id);
     bool changed = false;
 
-    // Click to focus — clears any existing selection
+    // Click to focus. The window clears the previous focus before painting;
+    // reclaim it here and place the caret where the user clicked instead of
+    // unexpectedly moving it to the end of the buffer.
     if (hovered && ctx.mousePressed) {
         ctx.focusId = id;
-        ctx.caretPos = (int)strlen(buf);
+        int clickX = ctx.mouse.x - (rc.left + 4);
+        int bestPos = 0;
+        int bestDistance = clickX < 0 ? -clickX : clickX;
+        const int len = (int)strlen(buf);
+        for (int pos = 1; pos <= len; ++pos) {
+            int textW = 0;
+            std::string prefix(buf, pos);
+            MeasureText(ctx.g, prefix.c_str(), nullptr, &textW, nullptr);
+            int distance = textW > clickX ? textW - clickX : clickX - textW;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestPos = pos;
+            }
+        }
+        ctx.caretPos = bestPos;
         ctx.caretAnchor = ctx.caretPos;
+        ctx.caretBlink = true;
         focused = true;
     }
 
