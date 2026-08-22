@@ -81,6 +81,10 @@ private:
     // by a cancel request keeps zero-filled placeholders in its tail, so
     // relative operators must refuse to filter against it. Guarded by m_mutex.
     bool m_prevValuesValid = false;
+    // Scan parameters. Written by NewScanAsync/NextScanAsync on the UI thread
+    // BEFORE the worker thread is constructed (std::thread construction gives
+    // the worker a happens-before edge), then only read by workers — so no
+    // lock is required for these fields.
     size_t m_valueSize = 0;
 
     BytePattern m_aobPattern;

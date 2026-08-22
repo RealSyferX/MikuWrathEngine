@@ -121,8 +121,43 @@ void Scanner::NewScanAsync(ValueType type, int scanType,
     if (m_thread.joinable()) m_thread.join();
 
     m_valueType = type;
-    m_scanning = true;
     m_progress = 0.0f;
+
+    // Prepare all scan parameters HERE, on the UI thread, before spawning the
+    // worker. ReadValueString() runs on this same thread every frame during a
+    // scan (reading m_valueType / m_aobPattern.bytes.size()), and
+    // NextScanWorker reads m_searchString / m_aobPattern / m_valueSize after
+    // launch — writing them from inside NewScanWorker raced with those
+    // readers and could tear the std::vector / std::string containers.
+    // Publishing them before std::thread construction gives every reader a
+    // happens-before edge, so no lock is needed.
+    if (type == ValueType::String) {
+        m_searchString = valueStr;
+    }
+    if (type == ValueType::AOB) {
+        m_aobPattern = ParseAOB(valueStr);
+        if (!m_aobPattern.valid) {
+            // Invalid AOB: refuse the scan before starting it. Previously the
+            // worker cleared m_scanning immediately upon entry; bailing here
+            // (before m_scanning is ever set) is observably identical.
+            return;
+        }
+    }
+
+    // Compute the per-element byte width. For numeric types this is the
+    // fixed type size; for AOB/String it is the pattern/string length so
+    // that snapshot mode (which relies on m_valueSize) works correctly.
+    size_t vsz;
+    if (type == ValueType::AOB) {
+        vsz = m_aobPattern.bytes.size();
+    } else if (type == ValueType::String) {
+        vsz = m_searchString.size();
+    } else {
+        vsz = ValueTypeSize(type);
+    }
+    m_valueSize = vsz;
+
+    m_scanning = true;
 
     m_thread = std::thread(&Scanner::NewScanWorker, this,
                            type, scanType, valueStr, valueStr2, hex, writableOnly);
@@ -180,29 +215,12 @@ void Scanner::NewScanWorker(ValueType type, int scanType,
                             bool hex, bool writableOnly) {
     bool unknownInit = (scanType == 4);
 
-    if (type == ValueType::String) {
-        m_searchString = valueStr;
-    }
-    if (type == ValueType::AOB) {
-        m_aobPattern = ParseAOB(valueStr);
-        if (!m_aobPattern.valid) {
-            m_scanning = false;
-            return;
-        }
-    }
-
-    // Compute the per-element byte width. For numeric types this is the
-    // fixed type size; for AOB/String it is the pattern/string length so
-    // that snapshot mode (which relies on m_valueSize) works correctly.
-    size_t vsz;
-    if (type == ValueType::AOB) {
-        vsz = m_aobPattern.bytes.size();
-    } else if (type == ValueType::String) {
-        vsz = m_searchString.size();
-    } else {
-        vsz = ValueTypeSize(type);
-    }
-    m_valueSize = vsz;
+    // m_searchString / m_aobPattern / m_valueSize were published by
+    // NewScanAsync on the UI thread before this thread was constructed;
+    // std::thread construction provides the happens-before edge, so they can
+    // be read here without synchronization. (An invalid AOB never reaches us:
+    // NewScanAsync refuses to spawn the worker for one.)
+    size_t vsz = m_valueSize;
 
     auto regions = m_pm->EnumerateRegions(writableOnly);
 
@@ -809,6 +827,11 @@ void Scanner::StorePrevValues() {
 // ============================================================
 std::string Scanner::ReadValueString(uintptr_t addr) const {
     if (!m_pm || !m_pm->IsOpen()) return "??";
+    // Race-free without a lock: m_valueType / m_aobPattern are written only
+    // by NewScanAsync on THIS (UI) thread — the same thread that calls into
+    // here every frame — and worker threads only read them after launch,
+    // which std::thread construction orders after those writes. Taking
+    // m_mutex here would guard nothing: the writer never holds it.
     size_t aobLen = (m_valueType == ValueType::AOB) ? m_aobPattern.bytes.size() : 8;
     return ::ReadValueString(*m_pm, addr, m_valueType, aobLen);
 }
