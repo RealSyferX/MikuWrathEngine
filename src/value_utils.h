@@ -1,5 +1,6 @@
 #pragma once
 #include "types.h"
+#include "parse_utils.h"
 #include "process_manager.h"
 #include <string>
 
@@ -38,10 +39,19 @@ inline bool WriteValueString(const ProcessManager& pm, uintptr_t addr, ValueType
     if (!pm.IsOpen()) return false;
     try {
         switch (type) {
-        case ValueType::Byte: { uint8_t v = (uint8_t)std::stoul(str, nullptr, 0); return pm.Write(addr, &v, 1); }
-        case ValueType::Word: { uint16_t v = (uint16_t)std::stoul(str, nullptr, 0); return pm.Write(addr, &v, 2); }
-        case ValueType::Dword: { uint32_t v = (uint32_t)std::stoul(str, nullptr, 0); return pm.Write(addr, &v, 4); }
-        case ValueType::Qword: { uint64_t v = (uint64_t)std::stoull(str, nullptr, 0); return pm.Write(addr, &v, 8); }
+        case ValueType::Byte:
+        case ValueType::Word:
+        case ValueType::Dword:
+        case ValueType::Qword: {
+            // Same parsing contract as the scanner (ParseValueToBytes):
+            // decimal by default, explicit "0x" prefix -> hex, leading '-'
+            // handled as signed two's-complement at every width. Base-0
+            // auto-detection previously parsed "010" as octal 8 and rejected
+            // "08"/"09" via a swallowed exception (silent write failure).
+            uint8_t buf[8];
+            if (!ParseWriteValueString(type, str, buf, sizeof(buf))) return false;
+            return pm.Write(addr, buf, ValueTypeSize(type));
+        }
         case ValueType::Float32: { float v = std::stof(str); return pm.Write(addr, &v, 4); }
         case ValueType::Float64: { double v = std::stod(str); return pm.Write(addr, &v, 8); }
         case ValueType::String: { return pm.Write(addr, str, strlen(str) + 1); }

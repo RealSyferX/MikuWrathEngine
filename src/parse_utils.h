@@ -74,6 +74,26 @@ inline bool ParseValueToBytes(ValueType type, const std::string& str,
     } catch (...) { return false; }
 }
 
+// Parse a numeric string using the write-path contract shared with the
+// scanner: decimal by default, hexadecimal only when an explicit "0x"/"0X"
+// prefix follows optional leading whitespace and an optional '+'/'-' sign.
+//
+// This exists because the previous WriteValueString used std::stoul/stoull
+// with base 0, whose auto-detection reads a leading '0' as OCTAL ("010" -> 8,
+// diverging from ParseValueToBytes' decimal scan path) and rejects "08"/"09"
+// outright (std::invalid_argument was swallowed by catch(...), turning edits
+// and freezes into silent no-ops). Routing every integer edit through this
+// helper keeps scan-then-freeze and manual writes on one parsing contract.
+inline bool ParseWriteValueString(ValueType type, const std::string& str,
+                                  uint8_t* out, size_t size) {
+    size_t i = 0;
+    while (i < str.size() && isspace((unsigned char)str[i])) ++i;
+    if (i < str.size() && (str[i] == '+' || str[i] == '-')) ++i;
+    const bool hex = (i + 1 < str.size()) && str[i] == '0'
+                  && (str[i + 1] == 'x' || str[i + 1] == 'X');
+    return ParseValueToBytes(type, str, out, size, hex);
+}
+
 // Split a "module+offset" address string into a trimmed module name and the
 // parsed offset. Returns true when the string is in module-relative form
 // (contains '+'); false for a plain address (caller should parse as hex).

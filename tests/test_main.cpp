@@ -7,12 +7,14 @@
 // Only genuinely pure / process-independent logic is exercised here:
 //   - Scanner::ParseAOB           (public static, pure)
 //   - ParseValueToBytes           (parse_utils.h — backs Scanner::ParseAndWrite)
+//   - ParseWriteValueString       (parse_utils.h — backs WriteValueString)
 //   - SplitModuleOffset /
 //     ParsePlainHexAddress        (parse_utils.h — backs ParseAddressString)
 //   - Settings::Load / Save       (settings.h — INI parse, clamping, CR/LF strip)
 // ============================================================
 #include "scanner.h"
 #include "parse_utils.h"
+#include "value_utils.h"
 #include "scan_chunk.h"
 #include "scan_range_utils.h"
 #include "types.h"
@@ -269,6 +271,110 @@ static void test_parse_value_to_bytes() {
     memset(buf, 0, sizeof(buf));
     CHECK(ParseValueToBytes(ValueType::Qword, "9223372036854775809", buf, 8, false));
     CHECK(ReadLE(buf, 8) == 9223372036854775809ull);
+}
+
+// ============================================================
+// ParseWriteValueString (backs WriteValueString)
+//
+// The write path must agree with the scanner's ParseValueToBytes contract:
+// decimal by default, explicit "0x"/"0X" prefix -> hex, leading '-' handled
+// as signed two's-complement at every width. The old base-0 stoul/stoull
+// parsing read "010" as octal 8 and rejected "08"/"09" (silent write failure
+// via the swallowed catch(...)).
+// ============================================================
+static void test_parse_write_value_string() {
+    uint8_t buf[8];
+
+    // ---- "010" is DECIMAL 10, never octal 8 ----
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Byte, "010", buf, sizeof(buf)));
+    CHECK(buf[0] == 10);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Word, "010", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 2) == 10);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Dword, "010", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 4) == 10);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Qword, "010", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 8) == 10);
+
+    // ---- "08" / "09": previously threw std::invalid_argument under base 0,
+    // which catch(...) turned into a silent write failure. Now plain decimal.
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Byte, "08", buf, sizeof(buf)));
+    CHECK(buf[0] == 8);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Word, "09", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 2) == 9);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Dword, "08", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 4) == 8);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Qword, "09", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 8) == 9);
+
+    // ---- Explicit "0x" prefix still selects hexadecimal ("0x1A" -> 26) ----
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Dword, "0x1A", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 4) == 26);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Qword, "0xDEADBEEF", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 8) == 0xDEADBEEFull);
+    // Uppercase prefix variant.
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Word, "0XFF", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 2) == 255);
+    // Prefix detection tolerates surrounding whitespace and a sign.
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Dword, "  0x10", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 4) == 16);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Byte, "-0x10", buf, sizeof(buf)));
+    CHECK(buf[0] == 0xF0);   // -16 truncated to a byte
+
+    // ---- Signed input agrees with the scanner: "-1" -> all-ones at EVERY width ----
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Byte, "-1", buf, sizeof(buf)));
+    CHECK(buf[0] == 0xFF);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Word, "-1", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 2) == 0xFFFFull);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Dword, "-1", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 4) == 0xFFFFFFFFull);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Qword, "-1", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 8) == 0xFFFFFFFFFFFFFFFFull);
+    // Other signed values keep two's-complement truncation semantics.
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Byte, "-128", buf, sizeof(buf)));
+    CHECK(buf[0] == 0x80);
+    memset(buf, 0, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Dword, "-256", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 4) == 0xFFFFFF00ull);
+
+    // ---- Garbage must fail cleanly (caller surfaces an error, no silent write) ----
+    CHECK(!ParseWriteValueString(ValueType::Byte, "notanumber", buf, sizeof(buf)));
+    CHECK(!ParseWriteValueString(ValueType::Dword, "zz", buf, sizeof(buf)));
+    CHECK(!ParseWriteValueString(ValueType::Dword, "", buf, sizeof(buf)));
+    CHECK(!ParseWriteValueString(ValueType::Qword, "   ", buf, sizeof(buf)));
+
+    // ---- Overflow truncation matches the scanner (low N bytes kept) ----
+    memset(buf, 0xAB, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Byte, "256", buf, sizeof(buf)));
+    CHECK(buf[0] == 0);
+    memset(buf, 0xAB, sizeof(buf));
+    CHECK(ParseWriteValueString(ValueType::Word, "65536", buf, sizeof(buf)));
+    CHECK(ReadLE(buf, 2) == 0);
+
+    // ---- WriteValueString guard: with no process open nothing may be written ----
+    {
+        ProcessManager pm;
+        CHECK(!pm.IsOpen());
+        CHECK(!WriteValueString(pm, 0x1000, ValueType::Byte, "42"));
+        CHECK(!WriteValueString(pm, 0x1000, ValueType::Dword, "010"));
+    }
 }
 
 // ============================================================
@@ -958,6 +1064,7 @@ static void test_patch_history() {
 int main() {
     test_parse_aob();
     test_parse_value_to_bytes();
+    test_parse_write_value_string();
     test_address_parsing();
     test_plain_hex_edge();
     test_scan_range_normalization();

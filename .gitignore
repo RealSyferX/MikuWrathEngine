@@ -1,6 +1,7 @@
 # Build output
 build/
 build-release/
+build-verify/
 *.exe
 *.pdb
 *.ilk
