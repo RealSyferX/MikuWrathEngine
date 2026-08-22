@@ -816,10 +816,29 @@ void Debugger::DebugThread() {
         }
         case CREATE_THREAD_DEBUG_EVENT:
             m_threadIds.insert(de.dwThreadId);
+            // The OS hands the debugger its own thread handle here;
+            // ApplyHardwareBreakpointsToThread opens its own via
+            // OpenThread(), so this one is unused and must be closed
+            // by us to avoid leaking a thread handle per event.
             ApplyHardwareBreakpointsToThread(de.dwThreadId);
+            if (de.u.CreateThread.hThread) {
+                CloseHandle(de.u.CreateThread.hThread);
+            }
             break;
         case EXIT_THREAD_DEBUG_EVENT:
             m_threadIds.erase(de.dwThreadId);
+            break;
+        case LOAD_DLL_DEBUG_EVENT:
+            // hFile is an open file handle into the DLL image; the OS
+            // requires the debugger to close it. Leaking it keeps the
+            // target's DLLs locked while attached.
+            if (de.u.LoadDll.hFile) {
+                CloseHandle(de.u.LoadDll.hFile);
+            }
+            break;
+        case UNLOAD_DLL_DEBUG_EVENT:
+            // No handles are delivered with unload events; explicit
+            // no-op so it is clear nothing needs cleanup here.
             break;
         case CREATE_PROCESS_DEBUG_EVENT:
             // Initial setup
