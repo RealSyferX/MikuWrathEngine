@@ -1106,6 +1106,82 @@ static void test_patch_history() {
     CHECK(history.UndoCandidate()->address == 0x4000);
 }
 
+static PatchRecord make_sized_patch(uintptr_t address, size_t originalSize,
+                                    size_t replacementSize, const char* label) {
+    PatchRecord patch;
+    patch.address = address;
+    patch.original.assign(originalSize, 0xAA);
+    patch.replacement.assign(replacementSize, 0xBB);
+    patch.label = label;
+    return patch;
+}
+
+static void test_patch_history_byte_budget() {
+    // 1) A single oversized edit is kept even though it exceeds the budget
+    //    (eviction requires more than one retained record).
+    {
+        PatchHistory history(100, 10);
+        history.Record(make_sized_patch(0x1000, 10, 10, "oversized")); // 20 retained bytes
+        CHECK(history.CanUndo());
+        CHECK(history.UndoCandidate()->address == 0x1000);
+        CHECK(history.RetainedBytes() == 20);
+    }
+
+    // 2) Oldest records are evicted until the retained bytes fit the budget.
+    {
+        PatchHistory history(100, 12);
+        history.Record(make_sized_patch(0x2000, 3, 2, "p1")); // 5 bytes
+        history.Record(make_sized_patch(0x2001, 3, 2, "p2")); // 10 bytes total
+        CHECK(history.UndoCount() == 2);
+        history.Record(make_sized_patch(0x2002, 3, 2, "p3")); // 15 > 12 → evict p1
+        CHECK(history.UndoCount() == 2);
+        CHECK(history.UndoCandidate()->address == 0x2002);    // newest survivor
+        CHECK(history.RetainedBytes() == 10);
+    }
+
+    // 3) Redo-stack bytes count toward the budget; new edits evict the oldest
+    //    completed edit first (see RecountAndEvict comment in patch_history.h).
+    {
+        PatchHistory history(100, 16);
+        history.Record(make_sized_patch(0x3000, 3, 2, "p1")); // 5 bytes
+        history.Record(make_sized_patch(0x3001, 3, 2, "p2")); // 10 bytes
+        history.Record(make_sized_patch(0x3002, 3, 2, "p3")); // 15 bytes
+        history.CompleteUndo();
+        CHECK(history.RedoCandidate()->address == 0x3002);
+        CHECK(history.RetainedBytes() == 15);                 // done(10) + redo(5)
+        history.Record(make_sized_patch(0x3003, 3, 2, "p4")); // redo dropped, 15 bytes
+        CHECK(!history.CanRedo());                            // new edit invalidates redo
+        CHECK(history.RetainedBytes() == 15);
+        history.Record(make_sized_patch(0x3004, 3, 2, "p5")); // 20 > 16 → evict 0x3000
+        CHECK(history.UndoCount() == 3);
+        CHECK(history.UndoCandidate()->address == 0x3004);
+        CHECK(history.RetainedBytes() == 15);
+        // Drain the undo stack to prove 0x3000 was the evicted (oldest) record.
+        history.CompleteUndo();
+        history.CompleteUndo();
+        history.CompleteUndo();
+        CHECK(!history.CanUndo());
+        CHECK(history.RedoCandidate()->address == 0x3001);    // oldest survivor
+    }
+
+    // 4) Clear() empties both stacks and resets the byte counter.
+    {
+        PatchHistory history(100, 64);
+        history.Record(make_sized_patch(0x4000, 3, 2, "p1"));
+        history.Record(make_sized_patch(0x4001, 3, 2, "p2"));
+        history.CompleteUndo();
+        CHECK(history.CanUndo() && history.CanRedo());
+        history.Clear();
+        CHECK(!history.CanUndo());
+        CHECK(!history.CanRedo());
+        CHECK(history.UndoCount() == 0);
+        CHECK(history.RedoCount() == 0);
+        CHECK(history.RetainedBytes() == 0);
+        CHECK(!history.UndoMatches({1}));                  // no undo candidate
+        CHECK(!history.RedoMatches({2}));                  // no redo candidate
+    }
+}
+
 int main() {
     test_parse_aob();
     test_parse_value_to_bytes();
@@ -1123,6 +1199,7 @@ int main() {
     test_pointer_chains();
     test_pointer_scanner_helpers();
     test_patch_history();
+    test_patch_history_byte_budget();
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures == 0) {
