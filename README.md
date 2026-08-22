@@ -77,6 +77,23 @@ cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```
 
+#### Testing
+
+Unit tests live in `tests/` as the **`mwe_tests`** target — framework-free, just a tiny `CHECK` macro that prints failures and exits non-zero. They exercise only pure, process-independent logic: AOB/value/address parsing, chunked scan-range math, INI persistence, MWT save/load, patch undo/redo history, and pointer-chain helpers.
+
+```bash
+# Build everything (app + tests)...
+cmake --build build --config Release --parallel
+
+# ...then run via CTest
+ctest --test-dir build -C Release
+
+# ...or run the test binary directly
+build\mwe_tests\Release\mwe_tests.exe
+```
+
+> Tests are built by default; configure with `-DBUILD_TESTS=OFF` to skip them entirely.
+
 #### IDE — Visual Studio 2022
 
 Open the project folder in **Visual Studio 2022** (it detects `CMakeLists.txt` automatically), select the `x64-Release` profile, and hit `F5`.
@@ -144,7 +161,7 @@ A fully **asynchronous** (`std::thread`) scanner with progress bar, live result 
 | Feature | Description |
 |---------|-------------|
 | 🧊 **Freeze / Lock** | Lock values in place — re-written at 100 Hz |
-| 💾 **Save / Load** | Persist tables to `.mwt` files (MWT2 format with type, address, frozen, value, description) |
+| 💾 **Save / Load** | Persist tables to `.mwt` files — **MWT3 format** with type, address, frozen, value, description, plus **pointer-chain entries** (base module + offset chain); legacy **MWT2** files still load |
 | ➕ **Manual Add** | Add addresses by hex (`0x00400000`) or **module-relative** (`MAT.exe+85023`) |
 | ✏️ **Inline Edit** | Edit description, type, and value directly in the table |
 | 🗑️ **Per-Row Remove** | Delete individual entries |
@@ -215,6 +232,8 @@ Double-click any region or module to jump straight to it in the Memory Viewer. R
 | `Ctrl+S` | **S**ave address table |
 | `Ctrl+M` | Toggle **M**emory Viewer |
 | `Ctrl+G` | Toggle Memory Viewer (**G**o-To) |
+| `Ctrl+Z` | **Undo** last memory patch (Memory Viewer) |
+| `Ctrl+Y` | Redo memory patch (Memory Viewer) |
 | `Esc` | Defocus active text input |
 
 ### 🎨 UI / Theming
@@ -271,34 +290,46 @@ Double-click any region or module to jump straight to it in the Memory Viewer. R
 
 ```
 MikuWrathEngine/
-├── CMakeLists.txt              # Build config — FetchContent pulls Capstone 5.0.3
+├── CMakeLists.txt              # Build config — FetchContent pulls Capstone 5.0.3; app + mwe_tests targets
 ├── build.bat                   # One-click build script
 ├── .gitignore
+├── LICENSE                     # MIT license (full text)
 ├── README.md                   # You are here
 │
-└── src/
-    ├── main.cpp                # WinMain, WndProc, borderless window setup, DWM
-    ├── app.h                   # App class — orchestrates all subsystems
-    ├── app.cpp                 # Main UI rendering, scan panel, results, tables, dialogs
-    ├── ui.h                    # Immediate-mode UI framework + VS2022 dark theme
-    ├── ui.cpp                  # GDI+ widget implementations (Button, Combo, etc.)
-    ├── types.h                 # Shared types: ValueType, AddressEntry, clipboard helpers
-    ├── settings.h              # Settings struct (auto-attach, font size) + INI persistence
-    ├── value_utils.h           # Read/write values as strings (inline helpers)
-    ├── process_manager.h       # Process attach, RPM/WPM, region/module enumeration
-    ├── process_manager.cpp     # Toolhelp32 + VirtualQueryEx + EnumProcessModulesEx
-    ├── scanner.h               # Async memory scanner (std::thread + std::mutex)
-    ├── scanner.cpp             # New/Next scan workers, AOB parsing, value comparison
-    ├── disassembler.h          # Capstone wrapper (x86/x64 init, disasm, prev-instruction)
-    ├── disassembler.cpp        # cs_open / cs_disasm / FindPreviousInstruction
-    ├── memory_viewer.h         # Memory Viewer window (hex + disasm + editor)
-    ├── memory_viewer.cpp       # Hex dump, inline nibble editor, NOP/patch/assemble/AOB sig
-    ├── address_table.h         # Address table (freeze, save/load .mwt)
-    ├── address_table.cpp       # MWT2 file format, frozen-value writer, live value updates
-    ├── debugger.h              # Debugger interface — breakpoints, DR0-DR3 slots, find accesses/writes
-    ├── debugger.cpp            # Windows/VEH debug loop, INT3 + hardware breakpoints, single-step re-arm
-    ├── access_hits_window.h    # "Find what accesses/writes" results window
-    └── access_hits_window.cpp  # Hit list rendering, per-instruction disasm cache, go-to callback
+├── src/
+│   ├── main.cpp                # WinMain, WndProc, borderless window setup, DWM
+│   ├── app.h                   # App class — orchestrates all subsystems
+│   ├── app.cpp                 # Main UI rendering, scan panel, results, tables, dialogs
+│   ├── ui.h                    # Immediate-mode UI framework + VS2022 dark theme
+│   ├── ui.cpp                  # GDI+ widget implementations (Button, Combo, etc.)
+│   ├── types.h                 # Shared types: ValueType, AddressEntry, clipboard helpers
+│   ├── settings.h              # Settings struct (auto-attach, font size) + INI persistence
+│   ├── value_utils.h           # Read/write values as strings (inline helpers)
+│   ├── parse_utils.h           # Pure value/address string parsing helpers (unit-tested)
+│   ├── process_manager.h       # Process attach, RPM/WPM, region/module enumeration
+│   ├── process_manager.cpp     # Toolhelp32 + VirtualQueryEx + EnumProcessModulesEx
+│   ├── privilege_utils.h       # EnableDebugPrivilege() — SE_DEBUG_NAME token elevation helper
+│   ├── scanner.h               # Async memory scanner (std::thread + std::mutex)
+│   ├── scanner.cpp             # New/Next scan workers, AOB parsing, value comparison
+│   ├── scan_chunk.h            # Chunked region-scan math — boundary-safe tiling, no dup matches
+│   ├── scan_range_utils.h      # Scan range [start,end) validation + region-overlap checks
+│   ├── pointer_scanner.h       # Bounded reverse pointer scan — config caps + pure helpers
+│   ├── pointer_scanner.cpp     # Pointer-scan worker — predecessor walk, cycle detection
+│   ├── pointer_chain_utils.h   # Safe signed offset math + CE-style hex offset-list parsing
+│   ├── disassembler.h          # Capstone wrapper (x86/x64 init, disasm, prev-instruction)
+│   ├── disassembler.cpp        # cs_open / cs_disasm / FindPreviousInstruction
+│   ├── memory_viewer.h         # Memory Viewer window (hex + disasm + editor)
+│   ├── memory_viewer.cpp       # Hex dump, inline nibble editor, NOP/patch/assemble/AOB sig
+│   ├── patch_history.h         # Undo/redo stack for reversible memory patches (PatchRecord)
+│   ├── address_table.h         # Address table (freeze, save/load .mwt)
+│   ├── address_table.cpp       # MWT3 file format, frozen-value writer, live value updates
+│   ├── debugger.h              # Debugger interface — breakpoints, DR0-DR3 slots, find accesses/writes
+│   ├── debugger.cpp            # Windows/VEH debug loop, INT3 + hardware breakpoints, single-step re-arm
+│   ├── access_hits_window.h    # "Find what accesses/writes" results window
+│   └── access_hits_window.cpp  # Hit list rendering, per-instruction disasm cache, go-to callback
+│
+└── tests/
+    └── test_main.cpp           # mwe_tests — framework-free CHECK-macro unit tests for pure logic
 ```
 
 ---
@@ -345,29 +376,7 @@ gdiplus · dwmapi · gdi32 · user32 · psapi · capstone · Comdlg32
 
 ## 📄 License
 
-```
-MIT License
-
-Copyright (c) 2026 SyferX (Afdul)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+Released under the **MIT License** — the full text lives in [`LICENSE`](LICENSE).
 
 ---
 
