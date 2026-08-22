@@ -92,19 +92,37 @@ bool Debugger::ClearHwBreakpointInContext(CONTEXT& ctx, int slot) {
     return true;
 }
 
-void Debugger::ApplyHardwareBreakpointsToThread(DWORD threadId) {
-    HANDLE hThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, threadId);
-    if (!hThread) return;
+bool Debugger::ModifyThreadDebugRegisters(DWORD threadId, const std::function<void(CONTEXT&)>& mutate) {
+    if (!mutate) return false;
 
+    HANDLE hThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, threadId);
+    if (!hThread) return false;
+
+    // A context read/write is only guaranteed meaningful while the thread is
+    // suspended (MSDN: GetThreadContext/SetThreadContext). Writing debug
+    // registers into a running thread can silently lose the write, leaving
+    // stale hardware breakpoints firing after a detach.
     DWORD suspendCount = SuspendThread(hThread);
     if (suspendCount == (DWORD)-1) {
         CloseHandle(hThread);
-        return;
+        return false;
     }
 
     CONTEXT ctx = {};
     ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    bool ok = false;
     if (GetThreadContext(hThread, &ctx)) {
+        mutate(ctx);
+        ok = SetThreadContext(hThread, &ctx) != FALSE;
+    }
+
+    ResumeThread(hThread);
+    CloseHandle(hThread);
+    return ok;
+}
+
+void Debugger::ApplyHardwareBreakpointsToThread(DWORD threadId) {
+    ModifyThreadDebugRegisters(threadId, [this](CONTEXT& ctx) {
         // Clear all slots first
         for (int i = 0; i < 4; i++) {
             ClearHwBreakpointInContext(ctx, i);
@@ -118,29 +136,14 @@ void Debugger::ApplyHardwareBreakpointsToThread(DWORD threadId) {
                 }
             }
         }
-        SetThreadContext(hThread, &ctx);
-    }
-
-    ResumeThread(hThread);
-    CloseHandle(hThread);
+    });
 }
 
 void Debugger::ApplyHardwareBreakpointsToAll() {
     EnumerateThreads();
     for (DWORD tid : m_threadIds) {
-        HANDLE hThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, tid);
-        if (!hThread) continue;
-
         // Suspend the thread before modifying context
-        DWORD suspendCount = SuspendThread(hThread);
-        if (suspendCount == (DWORD)-1) {
-            CloseHandle(hThread);
-            continue;
-        }
-
-        CONTEXT ctx = {};
-        ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-        if (GetThreadContext(hThread, &ctx)) {
+        ModifyThreadDebugRegisters(tid, [this](CONTEXT& ctx) {
             // Clear all hardware breakpoints
             for (int i = 0; i < 4; i++) {
                 ClearHwBreakpointInContext(ctx, i);
@@ -154,11 +157,7 @@ void Debugger::ApplyHardwareBreakpointsToAll() {
                     }
                 }
             }
-            SetThreadContext(hThread, &ctx);
-        }
-
-        ResumeThread(hThread);
-        CloseHandle(hThread);
+        });
     }
 }
 
@@ -214,22 +213,19 @@ void Debugger::Detach() {
         if (m_thread.joinable()) m_thread.join();
     }
 
-    // Clear all hardware breakpoints
+    // Clear all hardware breakpoints. The threads are running here (the debug
+    // thread has been joined and the process resumed), so the context write is
+    // only meaningful while each thread is suspended — ModifyThreadDebugRegisters
+    // suspends before touching the debug registers, otherwise stale hardware
+    // breakpoints can keep firing after detach.
     if (wasAttached) {
         EnumerateThreads();
         for (DWORD tid : m_threadIds) {
-            HANDLE hThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, tid);
-            if (hThread) {
-                CONTEXT ctx = {};
-                ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-                if (GetThreadContext(hThread, &ctx)) {
-                    for (int i = 0; i < 4; i++) {
-                        ClearHwBreakpointInContext(ctx, i);
-                    }
-                    SetThreadContext(hThread, &ctx);
+            ModifyThreadDebugRegisters(tid, [this](CONTEXT& ctx) {
+                for (int i = 0; i < 4; i++) {
+                    ClearHwBreakpointInContext(ctx, i);
                 }
-                CloseHandle(hThread);
-            }
+            });
         }
     }
 

@@ -2,6 +2,7 @@
 #include "types.h"
 #include "process_manager.h"
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <map>
@@ -130,6 +131,7 @@ private:
     void DebugThread();
     void ApplyHardwareBreakpointsToThread(DWORD threadId);
     void ApplyHardwareBreakpointsToAll();
+    bool ModifyThreadDebugRegisters(DWORD threadId, const std::function<void(CONTEXT&)>& mutate);
     int FindFreeHwSlot();
     bool SetHwBreakpointInContext(CONTEXT& ctx, int slot, uintptr_t addr, BreakType type, size_t size);
     bool ClearHwBreakpointInContext(CONTEXT& ctx, int slot);
