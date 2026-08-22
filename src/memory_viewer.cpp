@@ -1168,12 +1168,19 @@ void MemoryViewer::RenderAsmPopup(Gdiplus::Graphics* g, RECT& rc) {
     }
 
     if (doAssemble) {
-        // Parse hex bytes and write to target process
+        // Parse hex bytes and patch through ApplyPatch so the change is
+        // recorded in PatchHistory and reversible via Ctrl+Z/Ctrl+Y.
+        constexpr size_t kMaxAsmBytes = 64;   // sanity cap, mirrors DoPatch validation
         std::vector<uint8_t> bytes;
         std::istringstream iss(m_asmBuf);
         std::string tok;
         bool badToken = false;
         while (iss >> tok) {
+            if (bytes.size() >= kMaxAsmBytes) {
+                snprintf(m_asmError, sizeof(m_asmError), "Too many bytes");
+                badToken = true;
+                break;
+            }
             uint8_t b;
             if (!ParseHexByte(tok, b)) {
                 snprintf(m_asmError, sizeof(m_asmError), "Invalid hex byte: %s", tok.c_str());
@@ -1188,13 +1195,13 @@ void MemoryViewer::RenderAsmPopup(Gdiplus::Graphics* g, RECT& rc) {
             snprintf(m_asmError, sizeof(m_asmError), "No valid bytes entered");
         } else if (!m_pm || !m_pm->IsOpen()) {
             snprintf(m_asmError, sizeof(m_asmError), "No process open");
-        } else if (m_pm->Write(m_asmAddr, bytes.data(), bytes.size())) {
+        } else if (ApplyPatch(m_asmAddr, bytes.data(), bytes.size(), "Assemble")) {
             m_showAsmPopup = false;
             m_asmBuf[0] = '\0';
             m_asmError[0] = '\0';
-            RefreshDisasm();
+            // ApplyPatch already refreshed the disassembly view
         } else {
-            snprintf(m_asmError, sizeof(m_asmError), "Write failed");
+            snprintf(m_asmError, sizeof(m_asmError), "Patch failed");
         }
     }
 
