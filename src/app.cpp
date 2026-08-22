@@ -1444,24 +1444,30 @@ void App::RenderBreakpoints() {
         m_showBreakpoints = false;
     }
 
-    // Attach/Detach button
+    // Attach/Detach button. Attach()/Detach() block (debug-thread handshake /
+    // thread join), so clicking only queues a request; ProcessPendingActions
+    // executes it outside WM_PAINT.
     if (!m_debugger.IsAttached()) {
         if (UI::Button(m_ui, 8001, {8, 35, 120, 57}, "Attach")) {
             m_debugger.SetType((DebuggerType)m_settings.debuggerType);
-            bool ok = m_debugger.Attach();
-            m_attachFailed = !ok;
+            m_pendingDebuggerAttach = true;
         }
-        if (m_attachFailed) {
+        if (m_pendingDebuggerAttach) {
+            UI::DrawText(m_ui.g, 240, 38, "Attaching...", Theme::CLR_YELLOW());
+        } else if (m_attachFailed) {
             UI::DrawText(m_ui.g, 240, 38, "Attach failed (check debugger type / privileges)", Theme::CLR_RED());
         } else if ((DebuggerType)m_settings.debuggerType == DebuggerType::None) {
             UI::DrawText(m_ui.g, 240, 38, "Select a debugger type in Settings before attaching", Theme::CLR_YELLOW());
         }
     } else {
         if (UI::Button(m_ui, 8002, {8, 35, 120, 57}, "Detach")) {
-            m_debugger.Detach();
-            m_attachFailed = false;
+            m_pendingDebuggerDetach = true;
         }
-        UI::DrawText(m_ui.g, 130, 38, "Attached", Theme::CLR_GREEN());
+        if (m_pendingDebuggerDetach) {
+            UI::DrawText(m_ui.g, 130, 38, "Detaching...", Theme::CLR_YELLOW());
+        } else {
+            UI::DrawText(m_ui.g, 130, 38, "Attached", Theme::CLR_GREEN());
+        }
     }
 
     UI::DrawSeparator(m_ui.g, 60, 2, w - 2);
@@ -1930,6 +1936,23 @@ void App::GoToAddress(uintptr_t addr) {
 // after DispatchMessage returns — safe to run modal loops here)
 // ============================================================
 void App::ProcessPendingActions() {
+    // Pending debugger attach/detach. Both block (Attach waits up to 5 s for
+    // the debug thread; Detach joins it), so the Breakpoints overlay only
+    // queues the requests and they are executed here where modal work is
+    // legal — never inside WM_PAINT.
+    if (m_pendingDebuggerAttach) {
+        m_pendingDebuggerAttach = false;
+        bool ok = m_debugger.Attach();
+        m_attachFailed = !ok;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
+    if (m_pendingDebuggerDetach) {
+        m_pendingDebuggerDetach = false;
+        m_debugger.Detach();
+        m_attachFailed = false;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
+
     // Pending combo box popup
     if (m_ui.pendingComboId != -1) {
         HMENU menu = CreatePopupMenu();

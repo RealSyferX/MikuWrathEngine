@@ -172,6 +172,11 @@ private:
     bool m_pendingFindWrites = false;
     uintptr_t m_pendingFindAddr = 0;
     ValueType m_pendingFindType = ValueType::Dword;
+    // Blocking attach/detach requests queued by the Breakpoints overlay.
+    // Attach()/Detach() block for up to ~5 s, so they are executed by
+    // ProcessPendingActions and never inside WM_PAINT.
+    bool m_pendingDebuggerAttach = false;
+    bool m_pendingDebuggerDetach = false;
 
     float m_dt = 0.0f;
     DWORD m_lastTick = 0;
