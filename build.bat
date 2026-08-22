@@ -8,7 +8,7 @@ echo.
 if not exist build mkdir build
 cd build
 
-echo [1/2] Configuring with CMake...
+echo [1/3] Configuring with CMake...
 cmake .. -A x64 -DCMAKE_BUILD_TYPE=Release
 if errorlevel 1 (
     echo.
@@ -19,13 +19,22 @@ if errorlevel 1 (
 )
 
 echo.
-echo [2/2] Building...
+echo [2/3] Building...
 cmake --build . --config Release --parallel
 if errorlevel 1 (
     echo.
     echo [ERROR] Build failed!
     pause
     exit /b 1
+)
+
+echo.
+echo [3/3] Running unit tests...
+ctest -C Release --output-on-failure
+if errorlevel 1 (
+    echo.
+    echo [WARN] Unit tests failed! Build output is still valid.
+    echo Continuing anyway...
 )
 
 echo.
