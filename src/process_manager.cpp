@@ -10,6 +10,37 @@
 
 #pragma comment(lib, "psapi.lib")
 
+namespace {
+
+// Convert a UTF-16 string to UTF-8. A fixed MAX_PATH stack buffer handles the
+// common case; when the conversion does not fit (long names / multi-byte UTF-8
+// expansion) WideCharToMultiByte fails with ERROR_INSUFFICIENT_BUFFER, so the
+// required size is queried and the conversion is redone into a heap-backed
+// std::string. If that also fails, an empty string is returned — callers must
+// never fall back to reading the stack buffer, which would be uninitialized
+// memory on failure.
+std::string WideToUtf8(const wchar_t* s) {
+    if (!s) return {};
+
+    char buf[MAX_PATH] = {};
+    int written = WideCharToMultiByte(CP_UTF8, 0, s, -1, buf, sizeof(buf), nullptr, nullptr);
+    if (written > 0)
+        return std::string(buf, (size_t)written - 1);  // exclude NUL terminator
+
+    int needed = WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
+    if (needed > 0) {
+        std::string out((size_t)needed, '\0');
+        written = WideCharToMultiByte(CP_UTF8, 0, s, -1, out.data(), needed, nullptr, nullptr);
+        if (written > 0) {
+            out.resize((size_t)written - 1);  // exclude NUL terminator
+            return out;
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
 std::vector<ProcessInfo> ProcessManager::EnumerateProcesses() {
     std::vector<ProcessInfo> procs;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -23,9 +54,7 @@ std::vector<ProcessInfo> ProcessManager::EnumerateProcesses() {
 
             ProcessInfo info;
             info.pid = pe.th32ProcessID;
-            char nameBuf[MAX_PATH];
-            WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, nameBuf, MAX_PATH, nullptr, nullptr);
-            info.name = nameBuf;
+            info.name = WideToUtf8(pe.szExeFile);
             procs.push_back(info);
         } while (Process32NextW(snap, &pe));
     }
@@ -60,9 +89,7 @@ bool ProcessManager::OpenTarget(DWORD pid) {
         if (Process32FirstW(snap, &pe)) {
             do {
                 if (pe.th32ProcessID == pid) {
-                    char nameBuf[MAX_PATH];
-                    WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, nameBuf, MAX_PATH, nullptr, nullptr);
-                    m_processName = nameBuf;
+                    m_processName = WideToUtf8(pe.szExeFile);
                     break;
                 }
             } while (Process32NextW(snap, &pe));
@@ -155,12 +182,18 @@ std::string ProcessManager::GetProcessPath() const {
     if (!m_hProcess) return "";
     wchar_t path[MAX_PATH] = {};
     DWORD len = MAX_PATH;
-    if (QueryFullProcessImageNameW(m_hProcess, 0, path, &len)) {
-        char buf[MAX_PATH];
-        WideCharToMultiByte(CP_UTF8, 0, path, -1, buf, MAX_PATH, nullptr, nullptr);
-        return buf;
+    if (!QueryFullProcessImageNameW(m_hProcess, 0, path, &len)) {
+        // Long image paths fail with ERROR_INSUFFICIENT_BUFFER; len then holds
+        // the required character count (some versions leave it at the input
+        // capacity). Grow into a heap buffer and retry once so long paths are
+        // returned instead of dropped.
+        if (len < MAX_PATH) return "";
+        std::vector<wchar_t> wide(len > MAX_PATH ? (size_t)len + 1 : (size_t)32768);
+        len = (DWORD)wide.size();
+        if (!QueryFullProcessImageNameW(m_hProcess, 0, wide.data(), &len)) return "";
+        return WideToUtf8(wide.data());
     }
-    return "";
+    return WideToUtf8(path);
 }
 
 bool ProcessManager::EnumModules(std::vector<HMODULE>& out) const {
@@ -231,9 +264,7 @@ std::vector<ProcessManager::ModuleInfo> ProcessManager::EnumerateModules() const
                 ModuleInfo info;
                 info.base = (uintptr_t)mi.lpBaseOfDll;
                 info.size = mi.SizeOfImage;
-                char nameBuf[MAX_PATH];
-                WideCharToMultiByte(CP_UTF8, 0, wname, -1, nameBuf, MAX_PATH, nullptr, nullptr);
-                info.name = nameBuf;
+                info.name = WideToUtf8(wname);
                 mods.push_back(info);
             }
         }
