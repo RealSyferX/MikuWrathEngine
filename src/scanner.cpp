@@ -188,6 +188,7 @@ void Scanner::Reset() {
     m_snapshot.clear();
     m_prevValues.clear();
     m_prevValuesValid = false;
+    m_lastRejectReason.clear();
     m_hasSnapshot.store(false, std::memory_order_release);
     m_firstScan.store(true, std::memory_order_release);
     m_cachedResultCount.store(0, std::memory_order_relaxed);
@@ -207,12 +208,28 @@ std::vector<uintptr_t> Scanner::GetResultsCopy() const {
     return m_results;
 }
 
+std::string Scanner::LastRejectReason() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_lastRejectReason;
+}
+
+void Scanner::SetRejectReason(const char* reason) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (reason) m_lastRejectReason = reason;
+    else m_lastRejectReason.clear();
+}
+
 // ============================================================
 // New Scan Worker
 // ============================================================
 void Scanner::NewScanWorker(ValueType type, int scanType,
                             std::string valueStr, std::string valueStr2,
                             bool hex, bool writableOnly) {
+    // A fresh first scan must never resurface a refusal left behind by an
+    // earlier rejected next scan (the completion transition below would
+    // otherwise copy the stale text back into the UI).
+    SetRejectReason(nullptr);
+
     bool unknownInit = (scanType == 4);
 
     // m_searchString / m_aobPattern / m_valueSize were published by
@@ -472,13 +489,21 @@ void Scanner::NewScanWorker(ValueType type, int scanType,
 bool Scanner::NextScanWorker(int nextScanType,
                              std::string valueStr, std::string valueStr2,
                              bool hex) {
+    // Clear any refusal from an earlier pass so a completion transition can
+    // never display a stale message for this scan.
+    SetRejectReason(nullptr);
+
     size_t vsz = m_valueSize;
 
     // Handle snapshot mode (from Unknown Initial Value)
     if (m_hasSnapshot.load(std::memory_order_acquire)) {
         // Guard: a zero value size (e.g. empty AOB/String) makes the
         // scanLen math below read out of bounds. Bail early instead.
-        if (m_valueSize == 0) { m_scanning = false; return false; }
+        if (m_valueSize == 0) {
+            SetRejectReason("First scan captured no data - Reset and scan again.");
+            m_scanning = false;
+            return false;
+        }
 
         std::vector<uintptr_t> localResults;
 
@@ -489,6 +514,7 @@ bool Scanner::NextScanWorker(int nextScanType,
 
         if (needTarget && IsNumericType(m_valueType)) {
             if (!ParseAndWrite(valueStr, targetBuf, vsz, hex)) {
+                SetRejectReason("Enter a valid numeric value.");
                 m_scanning = false;
                 return false;
             }
@@ -496,6 +522,7 @@ bool Scanner::NextScanWorker(int nextScanType,
             targetU = ToUInt64(targetBuf);
             if (nextScanType == 3) {
                 if (!ParseAndWrite(valueStr2, target2Buf, vsz, hex)) {
+                    SetRejectReason("Enter a valid numeric value.");
                     m_scanning = false;
                     return false;
                 }
@@ -647,6 +674,7 @@ bool Scanner::NextScanWorker(int nextScanType,
     // verdicts, so refuse the scan instead; absolute operators never touch
     // m_prevValues and proceed as normal.
     if (ShouldRejectRelativeNextScan(prevValuesValid, nextScanType)) {
+        SetRejectReason("Relative operators unavailable after a cancelled scan - Reset and rescan.");
         m_progress = 1.0f;
         m_scanning = false;
         return false;
@@ -661,6 +689,7 @@ bool Scanner::NextScanWorker(int nextScanType,
 
     if (needTarget && IsNumericType(m_valueType)) {
         if (!ParseAndWrite(valueStr, targetBuf, vsz, hex)) {
+            SetRejectReason("Enter a valid numeric value.");
             m_scanning = false;
             return false;
         }
@@ -668,6 +697,7 @@ bool Scanner::NextScanWorker(int nextScanType,
         targetU = ToUInt64(targetBuf);
         if (nextScanType == 3) {
             if (!ParseAndWrite(valueStr2, target2Buf, vsz, hex)) {
+                SetRejectReason("Enter a valid numeric value.");
                 m_scanning = false;
                 return false;
             }

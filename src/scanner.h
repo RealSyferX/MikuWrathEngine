@@ -39,6 +39,13 @@ public:
     std::vector<uintptr_t> GetResultsCopy() const;
     std::string ReadValueString(uintptr_t addr) const;
 
+    // User-readable reason the most recent next scan refused to run (invalid
+    // numeric target, or a relative operator after a cancelled prev-value
+    // snapshot). Empty when the scan ran normally or was only cancelled.
+    // NextScanAsync returns true before the worker discovers the refusal, so
+    // the UI polls this once it observes IsScanning() drop.
+    std::string LastRejectReason() const;
+
     struct BytePattern {
         std::vector<uint8_t> bytes;
         std::vector<bool> mask;
@@ -81,6 +88,11 @@ private:
     // by a cancel request keeps zero-filled placeholders in its tail, so
     // relative operators must refuse to filter against it. Guarded by m_mutex.
     bool m_prevValuesValid = false;
+    // Refusal message for the most recent next scan. Guarded by m_mutex like
+    // the other cross-thread result state: workers clear it on entry and
+    // populate it strictly before dropping m_scanning, so a UI that observes
+    // completion always reads a settled value through LastRejectReason().
+    std::string m_lastRejectReason;
     // Scan parameters. Written by NewScanAsync/NextScanAsync on the UI thread
     // BEFORE the worker thread is constructed (std::thread construction gives
     // the worker a happens-before edge), then only read by workers — so no
@@ -112,4 +124,7 @@ private:
     std::string FormatValue(const uint8_t* data) const;
     bool ParseAndWrite(const std::string& str, uint8_t* out, size_t size, bool hex) const;
     void StorePrevValues();
+    // Publish (reason != nullptr) or clear (reason == nullptr) the next-scan
+    // refusal message under m_mutex. See m_lastRejectReason.
+    void SetRejectReason(const char* reason);
 };

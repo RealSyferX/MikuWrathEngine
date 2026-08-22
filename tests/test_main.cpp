@@ -520,6 +520,22 @@ static void test_should_reject_relative_next_scan() {
 }
 
 // ============================================================
+// Scanner::LastRejectReason (mutex-guarded refusal accessor)
+//
+// The refuse paths themselves need a live target process (the worker must
+// have results before it reaches its parse/validation guards), so only the
+// pure default-state contract is exercised here: a fresh scanner reports no
+// refusal.
+// ============================================================
+static void test_last_reject_reason_default() {
+    Scanner s;
+    CHECK(s.LastRejectReason().empty());
+
+    // Repeated reads stay stable (each takes the internal lock).
+    CHECK(s.LastRejectReason() == s.LastRejectReason());
+}
+
+// ============================================================
 // ComputeScanChunks (backs the chunked large-region scan)
 // ============================================================
 
@@ -1098,6 +1114,7 @@ int main() {
     test_plain_hex_edge();
     test_scan_range_normalization();
     test_should_reject_relative_next_scan();
+    test_last_reject_reason_default();
     test_compute_scan_chunks();
     test_settings();
     test_address_table();

@@ -142,6 +142,13 @@ void App::UpdateState() {
     if (m_wasScanning && !isScanning) {
         m_results = m_scanner.GetResultsCopy();
         m_cachedResultValues.clear();
+        // A next scan can be refused inside the worker (invalid numeric
+        // target, or a relative operator after a cancelled prev-value
+        // snapshot) even though NextScanAsync already returned true. The
+        // result list is untouched in that case, which would otherwise look
+        // like a silent no-op -- surface the reason on the red status line.
+        std::string reject = m_scanner.LastRejectReason();
+        if (!reject.empty()) m_scanRangeError = std::move(reject);
     }
     m_wasScanning = isScanning;
 
@@ -689,11 +696,11 @@ void App::RenderResults() {
         return;
     }
 
-    // Refresh results if needed
-    if (m_results.empty() && m_scanner.GetResultCount() > 0 && m_scanner.IsFirstScan() == false) {
-        m_results = m_scanner.GetResultsCopy();
-    }
-    if (!m_scanner.IsFirstScan() && m_results.empty()) {
+    // Refresh results if needed. A single repopulate covers both former
+    // (identical) blocks: after a completed scan delivers results, and
+    // whenever the local copy has gone stale-empty. When the scanner holds no
+    // results either, the copy is empty and the assignment is a no-op.
+    if (!m_scanner.IsFirstScan() && m_results.empty() && m_scanner.GetResultCount() > 0) {
         m_results = m_scanner.GetResultsCopy();
     }
 
@@ -1906,6 +1913,9 @@ void App::DoNewScan() {
 }
 
 void App::DoNextScan() {
+    // A launched refinement supersedes any previously displayed refusal; the
+    // worker publishes a fresh one on the completion transition if it bails.
+    m_scanRangeError.clear();
     m_scanner.NextScanAsync(m_nextScanTypeIdx, m_valueBuf, m_valueBuf2, m_hexMode);
     m_selectedResult = -1;
     m_results.clear();
@@ -1915,6 +1925,7 @@ void App::DoNextScan() {
 
 void App::DoResetScan() {
     m_scanner.Reset();
+    m_scanRangeError.clear();
     m_selectedResult = -1;
     m_results.clear();
     m_cachedResultValues.clear();
