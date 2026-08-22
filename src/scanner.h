@@ -77,6 +77,10 @@ private:
 
     // Previous values for explicit results (changed/unchanged/increased/decreased)
     std::vector<uint8_t> m_prevValues;
+    // True only when m_prevValues was filled completely; a snapshot cut short
+    // by a cancel request keeps zero-filled placeholders in its tail, so
+    // relative operators must refuse to filter against it. Guarded by m_mutex.
+    bool m_prevValuesValid = false;
     size_t m_valueSize = 0;
 
     BytePattern m_aobPattern;

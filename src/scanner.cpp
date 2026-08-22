@@ -2,6 +2,7 @@
 #include "value_utils.h"
 #include "parse_utils.h"
 #include "scan_chunk.h"
+#include "scan_range_utils.h"
 #include <sstream>
 #include <cstring>
 #include <cmath>
@@ -151,6 +152,7 @@ void Scanner::Reset() {
     m_results.clear();
     m_snapshot.clear();
     m_prevValues.clear();
+    m_prevValuesValid = false;
     m_hasSnapshot.store(false, std::memory_order_release);
     m_firstScan.store(true, std::memory_order_release);
     m_cachedResultCount.store(0, std::memory_order_relaxed);
@@ -284,6 +286,7 @@ void Scanner::NewScanWorker(ValueType type, int scanType,
             m_results.clear();
             m_hasSnapshot.store(true, std::memory_order_release);
             m_prevValues.clear();
+            m_prevValuesValid = false;
         }
         m_firstScan.store(false, std::memory_order_release);
     } else {
@@ -431,6 +434,10 @@ void Scanner::NewScanWorker(ValueType type, int scanType,
             m_results = std::move(localResults);
             m_snapshot.clear();
             m_hasSnapshot.store(false, std::memory_order_release);
+            // Fresh first-scan results: any previous-value snapshot from an
+            // earlier scan session is stale. StorePrevValues() below rebuilds
+            // it (and re-validates the flag) for the new result list.
+            m_prevValuesValid = false;
         }
 
         StorePrevValues();
@@ -603,12 +610,25 @@ bool Scanner::NextScanWorker(int nextScanType,
 
     // Explicit results mode
     std::vector<uintptr_t> currentResults;
+    bool prevValuesValid = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         currentResults = m_results;
+        prevValuesValid = m_prevValuesValid;
     }
 
     if (currentResults.empty()) {
+        m_progress = 1.0f;
+        m_scanning = false;
+        return false;
+    }
+
+    // A previous pass cancelled mid-snapshot leaves m_prevValues partly
+    // zero-filled. Filtering with a relative operator against those
+    // placeholders would report wrong changed/unchanged/increased/decreased
+    // verdicts, so refuse the scan instead; absolute operators never touch
+    // m_prevValues and proceed as normal.
+    if (ShouldRejectRelativeNextScan(prevValuesValid, nextScanType)) {
         m_progress = 1.0f;
         m_scanning = false;
         return false;
@@ -762,16 +782,26 @@ void Scanner::StorePrevValues() {
     size_t vsz = m_valueSize;
     if (vsz == 0 || m_results.empty()) {
         m_prevValues.clear();
+        m_prevValuesValid = false;
         return;
     }
 
     m_prevValues.resize(m_results.size() * vsz);
+    bool complete = true;
     for (size_t i = 0; i < m_results.size(); i++) {
-        if (i % 4096 == 0 && !m_scanning.load(std::memory_order_relaxed)) break;
+        if (i % 4096 == 0 && !m_scanning.load(std::memory_order_relaxed)) {
+            // Cancelled part-way: the tail of m_prevValues still holds
+            // zero-filled placeholders. Mark the snapshot unusable so a
+            // later relative next-scan bails out instead of comparing
+            // against invented zeros.
+            complete = false;
+            break;
+        }
         if (!m_pm->Read(m_results[i], m_prevValues.data() + i * vsz, vsz)) {
             memset(m_prevValues.data() + i * vsz, 0, vsz);
         }
     }
+    m_prevValuesValid = complete;
 }
 
 // ============================================================

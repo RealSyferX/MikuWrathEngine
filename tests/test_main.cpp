@@ -491,6 +491,35 @@ static void test_scan_range_normalization() {
 }
 
 // ============================================================
+// ShouldRejectRelativeNextScan (cancel-corrupted prev-value guard)
+// ============================================================
+static void test_should_reject_relative_next_scan() {
+    // Relative operators (4=changed, 5=unchanged, 6=increased, 7=decreased)
+    // depend on the previous-value snapshot: with an invalid snapshot they
+    // must be rejected so no verdict is made against zero-filled
+    // placeholders.
+    for (int op = 4; op <= 7; ++op) {
+        CHECK(ShouldRejectRelativeNextScan(false, op));
+        CHECK(!ShouldRejectRelativeNextScan(true, op));
+    }
+
+    // Absolute operators (0=exact, 1=bigger, 2=smaller, 3=between) never read
+    // the previous-value snapshot, so they proceed regardless of validity.
+    for (int op = 0; op <= 3; ++op) {
+        CHECK(!ShouldRejectRelativeNextScan(false, op));
+        CHECK(!ShouldRejectRelativeNextScan(true, op));
+    }
+
+    // Boundary sanity: just outside the relative-operator band nothing is
+    // rejected (unknown operators fall through to "no matches" downstream).
+    CHECK(!ShouldRejectRelativeNextScan(false, 8));
+    CHECK(!ShouldRejectRelativeNextScan(false, -1));
+
+    CHECK(NextScanNeedsPrevValues(4) && NextScanNeedsPrevValues(7));
+    CHECK(!NextScanNeedsPrevValues(3) && !NextScanNeedsPrevValues(8));
+}
+
+// ============================================================
 // ComputeScanChunks (backs the chunked large-region scan)
 // ============================================================
 
@@ -1068,6 +1097,7 @@ int main() {
     test_address_parsing();
     test_plain_hex_edge();
     test_scan_range_normalization();
+    test_should_reject_relative_next_scan();
     test_compute_scan_chunks();
     test_settings();
     test_address_table();

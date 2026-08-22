@@ -44,3 +44,21 @@ inline bool ScanRangeIntersectsRegions(const NormalizedScanRange& range,
     }
     return false;
 }
+
+// True for the next-scan operators that compare each address against the
+// value captured after the previous pass: 4=changed, 5=unchanged,
+// 6=increased, 7=decreased. Operators 0-3 (exact/bigger/smaller/between)
+// only need the freshly-read current value.
+inline bool NextScanNeedsPrevValues(int nextScanType) {
+    return nextScanType >= 4 && nextScanType <= 7;
+}
+
+// True when a next-scan must be refused because the previous-value snapshot
+// it depends on is unusable. A snapshot that was cut short by a cancel
+// request still holds zero-filled placeholders in its tail; filtering with a
+// relative operator against those invented zeros produces wrong
+// changed/unchanged/increased/decreased verdicts. Absolute operators never
+// read the snapshot and are always allowed through.
+inline bool ShouldRejectRelativeNextScan(bool prevValuesValid, int nextScanType) {
+    return !prevValuesValid && NextScanNeedsPrevValues(nextScanType);
+}
