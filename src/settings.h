@@ -7,7 +7,7 @@
 struct Settings {
     char autoAttach[256] = {};
     int fontSize = 9;
-    int debuggerType = 2; // 0=None, 1=VEH, 2=Windows
+    int debuggerType = 2; // 0=None, 1=Hardware-only, 2=Windows
 
     void Save(const char* path = "miku_settings.ini") const {
         FILE* f = fopen(path, "w");

@@ -170,7 +170,7 @@ A fully **asynchronous** (`std::thread`) scanner with progress bar, live result 
 
 ### 🐞 Debugger
 
-A built-in debug engine that attaches to the target and runs its own debug loop on a dedicated thread. Two backends are selectable via the `debugger_type` setting: **Windows** (Windows Debug API — INT3 + hardware breakpoints) or **VEH** (Vectored Exception Handler — hardware breakpoints only). Set to **None** to disable debugging entirely.
+A built-in debug engine that attaches to the target and runs its own debug loop on a dedicated thread. Two backends are selectable via the `debugger_type` setting: **Windows** (Windows Debug API — INT3 + hardware breakpoints) or **Hardware-only** (hardware breakpoints, no code patching — INT3 breakpoints are refused and DR0–DR3 debug registers are used exclusively). Both backends attach via the Windows Debug API (`DebugActiveProcess`); the difference is purely breakpoint strategy. Set to **None** to disable debugging entirely.
 
 | Feature | Description |
 |---------|-------------|
@@ -219,7 +219,7 @@ Double-click any region or module to jump straight to it in the Memory Viewer. R
 |---------|-------------|
 | 🔗 **Auto-Attach** | Process name to auto-attach on launch (e.g. `MAT.exe`) |
 | 🔤 **Font Size** | Adjustable UI font (6–20 pt), live re-render |
-| 🐞 **Debugger Type** | `debugger_type` — selects the debug backend: `0` = None, `1` = VEH, `2` = Windows (default) |
+| 🐞 **Debugger Type** | `debugger_type` — selects the debug backend: `0` = None, `1` = Hardware-only, `2` = Windows (default) |
 | 💾 **Persistence** | Saved to `miku_settings.ini` |
 
 ### ⌨️ Hotkeys
@@ -324,7 +324,7 @@ MikuWrathEngine/
 │   ├── address_table.h         # Address table (freeze, save/load .mwt)
 │   ├── address_table.cpp       # MWT3 file format, frozen-value writer, live value updates
 │   ├── debugger.h              # Debugger interface — breakpoints, DR0-DR3 slots, find accesses/writes
-│   ├── debugger.cpp            # Windows/VEH debug loop, INT3 + hardware breakpoints, single-step re-arm
+│   ├── debugger.cpp            # Windows/Hardware-only debug loop, INT3 + hardware breakpoints, single-step re-arm
 │   ├── access_hits_window.h    # "Find what accesses/writes" results window
 │   └── access_hits_window.cpp  # Hit list rendering, per-instruction disasm cache, go-to callback
 │

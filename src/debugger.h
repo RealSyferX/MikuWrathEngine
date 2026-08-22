@@ -12,8 +12,8 @@ class Disassembler;
 
 enum class DebuggerType : int {
     None = 0,
-    VEH,        // Vectored Exception Handler — hardware breakpoints only
-    Windows     // Windows Debug API — INT3 + hardware breakpoints
+    HardwareOnly, // Windows Debug API — hardware breakpoints only (no INT3)
+    Windows       // Windows Debug API — INT3 + hardware breakpoints
 };
 
 enum class BreakType : int {

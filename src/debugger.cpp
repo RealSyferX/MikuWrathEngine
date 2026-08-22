@@ -171,7 +171,7 @@ bool Debugger::Attach() {
 
     m_pid = m_pm->GetPid();
 
-    if (m_type == DebuggerType::Windows || m_type == DebuggerType::VEH) {
+    if (m_type == DebuggerType::Windows || m_type == DebuggerType::HardwareOnly) {
         if (!DebugActiveProcess(m_pid)) {
             return false;
         }
@@ -250,7 +250,7 @@ void Debugger::Detach() {
     }
 
     // Detach debugger
-    if (wasAttached && (m_type == DebuggerType::Windows || m_type == DebuggerType::VEH)) {
+    if (wasAttached && (m_type == DebuggerType::Windows || m_type == DebuggerType::HardwareOnly)) {
         DebugActiveProcessStop(m_pid);
     }
 
@@ -528,7 +528,8 @@ bool Debugger::StepOver() {
         // Set temporary breakpoint at instruction after the CALL
         int tmpId = AddBreakpoint(rip + instSize, BreakType::Execute, 1, "__stepover");
         if (tmpId < 0) {
-            // No free DR slot (VEH allocates the temp BP as hardware). Do NOT
+            // No free DR slot (HardwareOnly allocates the temp BP as
+            // hardware). Do NOT
             // clear m_halted or signal the resume event — that would let the
             // target run away un-halted with no breakpoint to catch it. Fall
             // back to a single-step instead, which halts after one instruction.
@@ -759,7 +760,8 @@ void Debugger::DebugThread() {
                     // Regular hardware breakpoint hit — halt and wait
                     // for StepInto()/Continue() from the UI.
                     //
-                    // Under the VEH debugger a step-over temporary breakpoint
+                    // Under the HardwareOnly debugger a step-over temporary
+                    // breakpoint
                     // is a HARDWARE breakpoint (AddBreakpoint only emits INT3
                     // for DebuggerType::Windows), so it fires here as
                     // EXCEPTION_SINGLE_STEP rather than EXCEPTION_BREAKPOINT.

@@ -1399,7 +1399,7 @@ void App::RenderSettings() {
 
     // Debugger type
     UI::DrawText(m_ui.g, dlg.left + 10, dlg.top + 88, "Debugger:", Theme::CLR_TEXT());
-    const char* dbgTypes[] = {"None", "VEH", "Windows"};
+    const char* dbgTypes[] = {"None", "Hardware (no INT3)", "Windows"};
     int dbgType = m_settings.debuggerType;
     UI::ComboBox(m_ui, 7005, {dlg.left + 100, dlg.top + 86, dlg.left + 200, dlg.top + 108}, dbgTypes, 3, &dbgType);
     m_settings.debuggerType = dbgType;
